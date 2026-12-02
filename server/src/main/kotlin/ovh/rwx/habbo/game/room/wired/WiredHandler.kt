@@ -59,6 +59,11 @@ class WiredHandler(val room: Room) {
 
     fun removeWiredItem(vector2: Vector2, roomItem: RoomItem): WiredItem? = wiredStack[vector2]?.remove(roomItem.id)
 
+    /** Instância viva do wired de um mobi (handoff: estado de execução e efeitos com delay pendentes). */
+    fun findWiredItem(itemId: Int): WiredItem? = wiredStack.values.firstNotNullOfOrNull { it[itemId] }
+
+    fun allWiredItems(): List<WiredItem> = wiredStack.values.flatMap { it.values }
+
     /**
      * O fluxo Wired 2.0 deve ser:
      * 1. Seletores (Definição de alvos no Contexto)

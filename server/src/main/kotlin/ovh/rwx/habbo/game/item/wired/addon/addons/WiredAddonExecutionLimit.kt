@@ -41,6 +41,14 @@ class WiredAddonExecutionLimit(room: Room, roomItem: RoomItem) : WiredAddon(room
         setData()
     }
 
+    // timestamps de parede (currentTimeMillis): valem igual na JVM nova
+    override fun captureHandoffState() = ovh.rwx.habbo.handoff.HandoffCodec.encode(executionTimestamps.toList())
+
+    override fun restoreHandoffState(state: com.fasterxml.jackson.databind.JsonNode) {
+        executionTimestamps.clear()
+        state.forEach { executionTimestamps.add(it.asLong()) }
+    }
+
     override fun setData() {
         roomItem.wiredData?.let {
             maxExecutions = it.options.getOrElse(0) { 1 }

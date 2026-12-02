@@ -19,6 +19,7 @@
 
 package ovh.rwx.habbo.game.item.wired
 
+import com.fasterxml.jackson.databind.JsonNode
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import ovh.rwx.habbo.communication.*
@@ -37,6 +38,14 @@ abstract class WiredItem(val room: Room, val roomItem: RoomItem) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
 
     abstract fun code(): Int
+
+    /**
+     * Handoff: estado de execução que NÃO vem da configuração (`wiredData`, relida do banco pelo `setData()`):
+     * contadores de periodicidade, "já disparou", índice de sequência, limites de execução...
+     */
+    open fun captureHandoffState(): JsonNode? = null
+
+    open fun restoreHandoffState(state: JsonNode) {}
 
     open val requiresItems: Boolean = false
     open val requiresUsers: Boolean = false

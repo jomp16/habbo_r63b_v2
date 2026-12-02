@@ -21,7 +21,6 @@ package ovh.rwx.habbo.handoff
 
 import com.fasterxml.jackson.databind.ObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
-import com.fasterxml.jackson.module.kotlin.registerKotlinModule
 import io.netty.bootstrap.Bootstrap
 import io.netty.bootstrap.ServerBootstrap
 import io.netty.buffer.ByteBuf
@@ -55,7 +54,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 private const val MAX_CONTROL_FRAME_BYTES = 64 * 1024 * 1024
 private const val DEFAULT_ACK_TIMEOUT_MS = 15_000L
 
-private val handoffJson: ObjectMapper = ObjectMapper().registerKotlinModule()
+private val handoffJson: ObjectMapper get() = HandoffCodec.mapper
 
 data class HandoffControlMessage(
     val type: String,

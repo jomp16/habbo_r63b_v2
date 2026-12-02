@@ -24,7 +24,9 @@ import ovh.rwx.habbo.game.room.IRoomTask
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.slide.flushWiredMovements
 
-class WiredDelayTask(private val wiredDelayEvent: WiredDelayEvent) : IRoomTask {
+class WiredDelayTask(internal val wiredDelayEvent: WiredDelayEvent) : IRoomTask {
+    override val survivesHandoff: Boolean get() = true
+
     override fun executeTask(room: Room) {
         if (wiredDelayEvent.counter.incrementAndGet() >= wiredDelayEvent.delay) {
             room.itemManager.wiredHandler.lightWired(wiredDelayEvent.wiredEffect)

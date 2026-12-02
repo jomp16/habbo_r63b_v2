@@ -73,6 +73,12 @@ class WiredTriggerScoreAchieved(room: Room, roomItem: RoomItem) : WiredTrigger<G
         triggered = false
     }
 
+    override fun captureHandoffState() = ovh.rwx.habbo.handoff.HandoffCodec.encode(triggered)
+
+    override fun restoreHandoffState(state: com.fasterxml.jackson.databind.JsonNode) {
+        triggered = state.asBoolean()
+    }
+
     companion object : WiredDefaultDataFactory {
         @Suppress("unused")
         override fun getDefaultWiredData(): WiredData {

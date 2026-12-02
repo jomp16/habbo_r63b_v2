@@ -24,13 +24,23 @@ import ovh.rwx.habbo.game.room.IRoomTask
 import ovh.rwx.habbo.game.room.Room
 
 class BattleBanzaiTilesFlickerTask(
-    private val tiles: List<RoomItem>,
-    private val teamColor: Int
+    internal val tiles: List<RoomItem>,
+    internal val teamColor: Int
 ) : IRoomTask {
-    private var on = false
-    private var count = 0
+    internal var on = false
+    internal var count = 0
+
+    @Volatile
+    internal var cancelled = false
+
+    override val survivesHandoff: Boolean get() = true
+
+    fun cancel() {
+        cancelled = true
+    }
 
     override fun executeTask(room: Room) {
+        if (cancelled) return
         val state = if (on) {
             on = false
             (teamColor * 3) + 2 // Estado locked

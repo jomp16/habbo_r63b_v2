@@ -40,20 +40,12 @@ import ovh.rwx.habbo.game.room.user.RoomPet
 import ovh.rwx.habbo.game.room.user.RoomUser
 import ovh.rwx.habbo.game.user.HabboSession
 import ovh.rwx.habbo.util.Vector3
+import ovh.rwx.habbo.handoff.EntityStateSnapshot
+import ovh.rwx.habbo.handoff.PetSnapshot
 import java.util.concurrent.ConcurrentHashMap
 
 class RoomUserManager(private val room: Room) {
     private val log: Logger = LoggerFactory.getLogger(javaClass)
-
-    data class PetRestoreInfo(
-        val petId: Int,
-        val virtualId: Int,
-        val x: Int,
-        val y: Int,
-        val z: Double,
-        val headRotation: Int,
-        val bodyRotation: Int
-    )
 
     val rights: MutableSet<RightData> by lazy {
         if (room.roomData.virtual) HashSet() else HashSet(RoomDao.getRights(room.roomData.id))
@@ -168,21 +160,29 @@ class RoomUserManager(private val room: Room) {
         danceId: Int,
         handItem: Int,
         effectId: Int,
-        statuses: Map<String, String>
+        statuses: Map<String, String>,
+        state: EntityStateSnapshot? = null
     ): RoomUser {
         val user = RoomUser(session, room, virtualId, pos, headRot, bodyRot).apply {
             roomOpened = true
             pendingJoin = false
         }
-        user.restoreSilentState(idle, danceId, handItem, effectId, statuses)
+        if (state != null) {
+            user.restoreHandoffState(state)
+        } else {
+            user.restoreSilentState(idle, danceId, handItem, effectId, statuses)
+        }
         entities[virtualId] = user
         room.roomGamemap.addRoomEntity(user, pos.vector2)
         session.currentRoom = room
         session.roomUser = user
+        // as variáveis wired do usuário (que o join normal carregaria) vêm do snapshot da sala, no finishHandoffRestore
+        state?.let { user.resumeHandoffWalk(it) }
         return user
     }
 
-    fun reconcilePetPositions(pets: List<PetRestoreInfo>) {
+    /** Mascotes já carregadas do banco pelo initialize(): mesmo virtualId, posição e estado da instância anterior. */
+    fun reconcilePets(pets: List<PetSnapshot>) {
         if (pets.isEmpty()) return
 
         val petsById = entities.values.filterIsInstance<RoomPet>().associateBy { it.petData.id }
@@ -201,11 +201,18 @@ class RoomUserManager(private val room: Room) {
             pet.headRotation = info.headRotation
             pet.bodyRotation = info.bodyRotation
             room.roomGamemap.updateRoomEntityMovement(pet, oldPos, newPos.vector2)
+            info.state?.let { pet.restoreHandoffState(it) }
+            info.ai?.let { pet.ai.restoreHandoff(it) }
         }
 
         for ((pet, newVirtualId) in virtualIdUpdates) {
             pet.virtualID = newVirtualId
             entities[newVirtualId] = pet
+        }
+
+        for (info in pets) {
+            val state = info.state ?: continue
+            petsById[info.petId]?.resumeHandoffWalk(state)
         }
     }
 

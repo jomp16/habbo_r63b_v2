@@ -19,11 +19,60 @@
 
 package ovh.rwx.habbo.handoff
 
+import com.fasterxml.jackson.databind.JsonNode
+
+/**
+ * Tudo o que a instância nova precisa para recriar o cenário idêntico ao da antiga.
+ *
+ * Compatibilidade: a instância NOVA lê o payload da ANTIGA (código mais velho). Todo campo novo tem default, e o
+ * mapper ignora campos desconhecidos (rollback para um build anterior continua lendo o payload).
+ */
 data class HandoffPayload(
     val schemaVersion: Int = 1,
     val listenerTypes: List<String>,
     val sessions: List<SessionSnapshot>,
     val rooms: List<RoomSnapshot>,
+    val global: GlobalSnapshot? = null,
+)
+
+/** Estado fora das salas: fotos ainda não compradas, depósitos em baú, lobbies do SnowWar. */
+data class GlobalSnapshot(
+    val cameraPictures: List<CameraPictureSnapshot> = emptyList(),
+    val chestTrades: List<ChestTradeSnapshot> = emptyList(),
+    val snowWarLobbies: List<SnowWarLobbySnapshot> = emptyList(),
+    val snowWarNextLobbyId: Int = 0,
+)
+
+data class CameraPictureSnapshot(val username: String, val takenAt: String, val url: String)
+
+data class ChestTradeSnapshot(
+    val userId: Int,
+    val chestItemId: Int,
+    val isDonation: Boolean,
+    val selectedItemIds: List<Int>,
+)
+
+data class SnowWarLobbySnapshot(
+    val gameId: Int,
+    val levelName: String,
+    val gameType: Int,
+    val fieldTypeId: Int,
+    val numberOfTeams: Int,
+    val maximumPlayers: Int,
+    val owningPlayerName: String,
+    val players: List<SnowWarLobbyPlayerSnapshot>,
+    /** null = sem contagem; senão o que falta (ms) para a partida começar. */
+    val countdownRemainingMs: Long? = null,
+)
+
+/** Jogador real (só [userId]) ou bot (com os dados do bot). */
+data class SnowWarLobbyPlayerSnapshot(
+    val userId: Int,
+    val team: Int,
+    val botName: String? = null,
+    val botFigure: String? = null,
+    val botGender: String? = null,
+    val botMission: String? = null,
 )
 
 data class CryptoSnapshot(
@@ -61,6 +110,51 @@ data class SessionSnapshot(
     val pendingDecoderBytesB64: String,
     val currentRoomId: Int?,
     val roomUser: RoomUserSnapshot?,
+    /** Teleporte entre salas em curso (o mobi de destino está em outra sala). */
+    val targetTeleportId: Int = -1,
+    val teleportRoomId: Int? = null,
+    val gameSSOToken: String = "",
+)
+
+/** Um `IRoomTask` que se reagenda (delay de wired, puck, teleporte do Banzai...): tipo + estado próprio. */
+data class TaskSnapshot(val type: String, val data: JsonNode)
+
+data class Vector3Snapshot(val x: Int, val y: Int, val z: Double)
+
+/** Status com prazo: guarda o que FALTA (ms), não o instante absoluto. -1 = sem prazo. */
+data class StatusSnapshot(val key: String, val value: String, val remainingMs: Long = -1)
+
+/**
+ * Estado interno da entidade (usuário ou mascote) além de posição/visual: prazos, bloqueios, contadores de ociosidade,
+ * alvo da caminhada. Os campos de humanoide ficam no default para mascotes.
+ */
+data class EntityStateSnapshot(
+    val statuses: List<StatusSnapshot> = emptyList(),
+    val effectId: Int = 0,
+    val effectDuration: Int = 0,
+    val frozen: Boolean = false,
+    val walkingBlocked: Boolean = false,
+    val ignoreBlocking: Boolean = false,
+    val overrideBlocking: Boolean = false,
+    val rollerId: Int = -1,
+    val blockedTicks: Int = 0,
+    val pendingTeleport: Vector3Snapshot? = null,
+    val pendingTeleportRotation: Int = -1,
+    val objectiveX: Int? = null,
+    val objectiveY: Int? = null,
+    val objectiveRotation: Int = 0,
+    val objectiveItemId: Int? = null,
+    val idle: Boolean = false,
+    val idleCount: Int = 0,
+    val ticks: Int = 0,
+    val currentTick: Int = 0,
+    val handItemTicks: Int = 0,
+    val handItemCurrentTick: Int = 0,
+    val headResetTick: Int = 0,
+    val handleVendingId: Int = -1,
+    val typing: Boolean = false,
+    val danceId: Int = 0,
+    val handItem: Int = 0,
 )
 
 data class RoomUserSnapshot(
@@ -78,6 +172,8 @@ data class RoomUserSnapshot(
     val objectiveX: Int? = null,
     val objectiveY: Int? = null,
     val objectiveRotation: Int = -1,
+    /** Payloads antigos não têm: cai no caminho legado (statuses sem prazo, efeito sem duração). */
+    val state: EntityStateSnapshot? = null,
 )
 
 data class RoomSnapshot(
@@ -86,6 +182,72 @@ data class RoomSnapshot(
     val rollerCounter: Int,
     val roomTimer: Int,
     val pets: List<PetSnapshot>,
+    val emptyCounter: Int = 0,
+    val hostingCounter: Int = 0,
+    val items: List<ItemStateSnapshot> = emptyList(),
+    val trades: List<TradeSnapshot> = emptyList(),
+    val games: List<RoomGameSnapshot> = emptyList(),
+    val tasks: List<TaskSnapshot> = emptyList(),
+    val variables: WiredVariablesSnapshot? = null,
+)
+
+/**
+ * O mobi como está em memória. A sala nova lê os itens do banco e sobrepõe isto: posição/extradata mudados só em
+ * memória (`updateDb = false`: pisos do Banzai, relógios, dado rolando, mobis movidos por wired) e ticks pendentes.
+ */
+data class ItemStateSnapshot(
+    val id: Int,
+    val x: Int,
+    val y: Int,
+    val z: Double,
+    val rotation: Int,
+    val wallPosition: String,
+    val extraData: String,
+    val ticks: Int = 0,
+    val currentTick: Int = 0,
+    /** slot do `interactingUsers` → virtualId da entidade (teleporte, portão, máquina de venda). */
+    val interactingUsers: Map<Int, Int> = emptyMap(),
+    val interactorState: JsonNode? = null,
+    val wiredState: JsonNode? = null,
+)
+
+data class TradeSnapshot(
+    val user1VirtualId: Int,
+    val user2VirtualId: Int,
+    val state: String,
+    val user1Items: List<Int>,
+    val user2Items: List<Int>,
+    val user1Accepted: Boolean,
+    val user2Accepted: Boolean,
+    val user1Confirmed: Boolean,
+    val user2Confirmed: Boolean,
+)
+
+data class RoomGameSnapshot(
+    val type: String,
+    val running: Boolean,
+    val paused: Boolean,
+    val configuredTime: Int,
+    val teamScores: Map<String, Int>,
+    val data: JsonNode? = null,
+)
+
+/** Um valor de variável wired com o tipo explícito (o JSON sozinho não distingue Int de Long). */
+data class TypedValue(val type: String, val value: String)
+
+data class VariableValueSnapshot(
+    val variableId: String,
+    val value: TypedValue,
+    val createdAt: String,
+    val updatedAt: String,
+    val ownerId: Int,
+    val ownerType: String,
+)
+
+data class WiredVariablesSnapshot(
+    val room: List<VariableValueSnapshot> = emptyList(),
+    val users: List<VariableValueSnapshot> = emptyList(),
+    val furni: List<VariableValueSnapshot> = emptyList(),
 )
 
 data class PetSnapshot(
@@ -96,4 +258,17 @@ data class PetSnapshot(
     val z: Double,
     val headRotation: Int,
     val bodyRotation: Int,
+    val state: EntityStateSnapshot? = null,
+    val ai: PetAiSnapshot? = null,
+)
+
+data class PetAiSnapshot(
+    val state: String,
+    val trick: String? = null,
+    val trickTicksRemaining: Int = 0,
+    val followOwnerVirtualId: Int = 0,
+    val ticksInState: Int = 0,
+    val decayCounter: Int = 0,
+    val nextIdleDuration: Int = 0,
+    val nextRoamDuration: Int = 0,
 )

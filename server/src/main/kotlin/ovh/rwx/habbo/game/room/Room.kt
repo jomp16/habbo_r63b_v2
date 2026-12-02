@@ -69,6 +69,10 @@ import ovh.rwx.habbo.game.room.wired.WiredRoomSettings
 import ovh.rwx.habbo.game.room.wired.WiredVariableManager
 import ovh.rwx.habbo.game.user.HabboSession
 import ovh.rwx.habbo.game.user.OutboxBatch
+import ovh.rwx.habbo.game.room.tasks.RoomTaskHandoff
+import ovh.rwx.habbo.handoff.ItemStateSnapshot
+import ovh.rwx.habbo.handoff.PetSnapshot
+import ovh.rwx.habbo.handoff.RoomSnapshot
 import ovh.rwx.habbo.pathfinding.IFinder
 import ovh.rwx.habbo.pathfinding.core.DiagonalMovement
 import ovh.rwx.habbo.pathfinding.core.finders.AStarFinder
@@ -183,8 +187,12 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
     val loadedGroups: MutableSet<Group> by lazy { CopyOnWriteArraySet() }
 
     // region Initialization
+    /**
+     * @param handoffItems estado em memória dos mobis vindo da instância anterior (handoff): sobrepõe o que foi lido do
+     * banco antes de montar o gamemap, e o extradata de novo depois do `onPlace` (alguns interactors o resetam).
+     */
     @Synchronized
-    fun initialize() {
+    fun initialize(handoffItems: Map<Int, ItemStateSnapshot>? = null) {
         if (initialized) return
 
         // Leituras de banco independentes em paralelo (antes eram 7 idas em série na thread do handler):
@@ -206,8 +214,17 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
             RoomInitialData(roomVarsJob.await(), furniVarsJob.await(), petsJob.await())
         }
 
+        if (handoffItems != null) {
+            itemManager.items.values.forEach { item -> handoffItems[item.id]?.let { item.applyHandoffPlacement(it) } }
+        }
+
         roomGamemap = RoomGamemap(this)
         itemManager.triggerItems()
+
+        if (handoffItems != null) {
+            itemManager.items.values.forEach { item -> handoffItems[item.id]?.let { item.extraData = it.extraData } }
+        }
+
         wiredVariableManager.loadPersistentVariables(loaded.roomVariables, loaded.furniVariables)
 
         if (itemManager.items.values.any { it.furnishing.interactionType.roomGameKind == RoomGameKind.BATTLE_BANZAI }) {
@@ -247,27 +264,127 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
         launchLoopJob()
     }
 
-    fun startLoopForHandoff(tickCounter: Int, rollerCounter: Int, roomTimer: Int) {
-        if (running) return
+    // region Handoff (seamless deploy)
 
-        initialize()
-        this.tickCounter = tickCounter
-        this.rollerCounter.set(rollerCounter)
-        this.roomTimer.set(roomTimer)
+    /** Tarefas que se reagendam, retiradas das filas no [pauseForHandoff] (voltam se o handoff falhar). */
+    private var handoffTasks: List<IRoomTask> = emptyList()
+
+    /**
+     * Etapa 1 na instância nova: carrega a sala com os mobis como estavam em memória e os contadores do loop. O loop
+     * NÃO começa aqui: as entidades ainda não existem e o estado que depende delas vem em [finishHandoffRestore].
+     */
+    fun prepareFromHandoff(snapshot: RoomSnapshot) {
+        initialize(snapshot.items.associateBy { it.id })
+        tickCounter = snapshot.tickCounter
+        rollerCounter.set(snapshot.rollerCounter)
+        roomTimer.set(snapshot.roomTimer)
+        emptyCounter.set(snapshot.emptyCounter)
+        hostingCounter.set(snapshot.hostingCounter)
+    }
+
+    /**
+     * Etapa 2, com usuários e mascotes já restaurados: estado de execução dos mobis e wireds, variáveis, jogos, trocas
+     * e tarefas pendentes; então o loop volta. Cada parte falha sozinha (log) para não derrubar o handoff inteiro.
+     */
+    fun finishHandoffRestore(snapshot: RoomSnapshot) {
+        val entities = userManager.entities
+        val wiredByItem = itemManager.wiredHandler.allWiredItems().associateBy { it.roomItem.id }
+
+        snapshot.items.forEach { state ->
+            val item = itemManager.items[state.id] ?: return@forEach
+            runCatching {
+                item.applyHandoffRuntime(state, entities)
+                state.interactorState?.let { item.furnishing.interactor?.restoreHandoffState(this, item, it) }
+                state.wiredState?.let { wiredByItem[state.id]?.restoreHandoffState(it) }
+            }.onFailure { log.warn("Handoff: failed to restore item {} in room {}", state.id, roomData.id, it) }
+        }
+
+        runCatching { snapshot.variables?.let { wiredVariableManager.restoreHandoff(it) } }
+            .onFailure { log.warn("Handoff: failed to restore wired variables of room {}", roomData.id, it) }
+        runCatching { gameManager.restoreHandoff(snapshot.games) }
+            .onFailure { log.warn("Handoff: failed to restore games of room {}", roomData.id, it) }
+        runCatching { tradeManager.restoreHandoff(snapshot.trades) }
+            .onFailure { log.warn("Handoff: failed to restore trades of room {}", roomData.id, it) }
+        RoomTaskHandoff.restore(this, snapshot.tasks).forEach { addTask(it) }
 
         launchLoopJob()
+    }
+
+    /** Na instância antiga, depois do [pauseForHandoff]: tudo o que a nova precisa para continuar daqui. */
+    fun captureHandoff(): RoomSnapshot {
+        val wiredByItem = itemManager.wiredHandler.allWiredItems().associateBy { it.roomItem.id }
+        val items = itemManager.items.values.map { item ->
+            item.captureHandoff(
+                item.furnishing.interactor?.captureHandoffState(item),
+                wiredByItem[item.id]?.captureHandoffState()
+            )
+        }
+        val pets = userManager.entities.values.filterIsInstance<RoomPet>().map { pet ->
+            PetSnapshot(
+                petId = pet.petData.id,
+                virtualId = pet.virtualID,
+                x = pet.currentVector3.x,
+                y = pet.currentVector3.y,
+                z = pet.currentVector3.z,
+                headRotation = pet.headRotation,
+                bodyRotation = pet.bodyRotation,
+                state = pet.captureHandoffState(),
+                ai = pet.ai.captureHandoff(),
+            )
+        }
+        return RoomSnapshot(
+            roomId = roomData.id,
+            tickCounter = tickCounter,
+            rollerCounter = rollerCounter.get(),
+            roomTimer = roomTimer.get(),
+            pets = pets,
+            emptyCounter = emptyCounter.get(),
+            hostingCounter = hostingCounter.get(),
+            items = items,
+            trades = tradeManager.captureHandoff(),
+            games = gameManager.captureHandoff(),
+            tasks = RoomTaskHandoff.capture(handoffTasks),
+            variables = if (roomData.virtual) null else wiredVariableManager.captureHandoff(),
+        )
+    }
+
+    /**
+     * Esvazia as filas com o loop parado: tarefas de um tick só (chat, dança, join/part, movimento pedido) rodam agora,
+     * para o snapshot já sair com o efeito delas; as que se reagendam ([IRoomTask.survivesHandoff]) são guardadas.
+     */
+    private fun drainTasksForHandoff(): List<IRoomTask> {
+        val kept = mutableListOf<IRoomTask>()
+        repeat(5) {
+            val batch = mutableListOf<IRoomTask>()
+            while (true) batch += highFrequencyQueue.poll() ?: break
+            while (true) batch += majorTickQueue.poll() ?: break
+            if (batch.isEmpty()) return kept
+
+            batch.forEach { task ->
+                if (task.survivesHandoff) {
+                    kept += task
+                } else {
+                    runCatching { task.executeTask(this) }
+                        .onFailure { log.warn("Handoff: task {} failed while draining room {}", task.javaClass.simpleName, roomData.id, it) }
+                }
+            }
+        }
+        val leftover = highFrequencyQueue.size + majorTickQueue.size
+        if (leftover > 0) log.warn("Handoff: room {} still had {} tasks after draining, dropping them", roomData.id, leftover)
+        highFrequencyQueue.clear()
+        majorTickQueue.clear()
+        return kept
     }
 
     fun pauseForHandoff() {
         if (!running) return
 
-        tradeManager.clearAllTrades()
-        HabboGame.instance?.chestManager?.onRoomUnload(this)
-
         val job = loopJob
         job?.cancel()
         runBlocking { job?.join() }
         loopJob = null
+
+        handoffTasks = OutboxBatch.collect { drainTasksForHandoff() }
 
         userManager.entities.values.forEach { entity ->
             if (entity.nextStepVector != null) {
@@ -284,8 +401,11 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
     fun resumeAfterFailedHandoff() {
         if (running) return
 
+        handoffTasks.forEach { addTask(it) }
+        handoffTasks = emptyList()
         launchLoopJob()
     }
+    // endregion
 
     private fun launchLoopJob() {
         val tickMonitor = RoomTickMonitor(roomData.id, HabboServer.habboConfig.stressTest)
@@ -335,6 +455,7 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
         log.info("Closing room n° {} - name {}", roomData.id, roomData.name)
 
         tradeManager.clearAllTrades()
+        gameManager.unload()
 
         userManager.entities.values.toList().forEach {
             userManager.removeEntity(it, notifyClient = true, kickNotification = true)

@@ -48,6 +48,16 @@ class WiredEffectMoveToDirection(room: Room, roomItem: RoomItem) : WiredEffect(r
         setData()
     }
 
+    override fun captureHandoffState() =
+        ovh.rwx.habbo.handoff.HandoffCodec.encode(itemDirections.mapValues { it.value.code })
+
+    override fun restoreHandoffState(state: com.fasterxml.jackson.databind.JsonNode) {
+        itemDirections.clear()
+        state.properties().forEach { (itemId, code) ->
+            itemId.toIntOrNull()?.let { itemDirections[it] = Direction.fromCode(code.asInt()) }
+        }
+    }
+
     override fun code() = WiredEffectType.MOVE_TO_DIRECTION.code
     override val requiresItems = true
 

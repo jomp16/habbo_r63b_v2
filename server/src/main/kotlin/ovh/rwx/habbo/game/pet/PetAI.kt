@@ -21,6 +21,7 @@ package ovh.rwx.habbo.game.pet
 
 import ovh.rwx.habbo.game.room.user.RoomPet
 import ovh.rwx.habbo.game.room.user.RoomUser
+import ovh.rwx.habbo.handoff.PetAiSnapshot
 import ovh.rwx.habbo.util.Vector2
 
 class PetAI(private val roomPet: RoomPet) {
@@ -33,6 +34,47 @@ class PetAI(private val roomPet: RoomPet) {
     private var nextRoamDuration: Int = randomRoamDuration()
 
     private val petData get() = roomPet.petData
+
+    internal fun captureHandoff(): PetAiSnapshot {
+        val current = state
+        return PetAiSnapshot(
+            state = when (current) {
+                PetState.Idle -> "Idle"
+                PetState.Roaming -> "Roaming"
+                PetState.Sleeping -> "Sleeping"
+                PetState.SeekingFood -> "SeekingFood"
+                PetState.SeekingWater -> "SeekingWater"
+                PetState.Begging -> "Begging"
+                is PetState.PerformingTrick -> "PerformingTrick"
+                is PetState.FollowingOwner -> "FollowingOwner"
+            },
+            trick = (current as? PetState.PerformingTrick)?.trick?.name,
+            trickTicksRemaining = (current as? PetState.PerformingTrick)?.ticksRemaining ?: 0,
+            followOwnerVirtualId = (current as? PetState.FollowingOwner)?.ownerVirtualId ?: 0,
+            ticksInState = ticksInState,
+            decayCounter = decayCounter,
+            nextIdleDuration = nextIdleDuration,
+            nextRoamDuration = nextRoamDuration,
+        )
+    }
+
+    internal fun restoreHandoff(snapshot: PetAiSnapshot) {
+        state = when (snapshot.state) {
+            "Roaming" -> PetState.Roaming
+            "Sleeping" -> PetState.Sleeping
+            "SeekingFood" -> PetState.SeekingFood
+            "SeekingWater" -> PetState.SeekingWater
+            "Begging" -> PetState.Begging
+            "PerformingTrick" -> snapshot.trick?.let { runCatching { PetTrick.valueOf(it) }.getOrNull() }
+                ?.let { PetState.PerformingTrick(it, snapshot.trickTicksRemaining) } ?: PetState.Idle
+            "FollowingOwner" -> PetState.FollowingOwner(snapshot.followOwnerVirtualId)
+            else -> PetState.Idle
+        }
+        ticksInState = snapshot.ticksInState
+        decayCounter = snapshot.decayCounter
+        nextIdleDuration = snapshot.nextIdleDuration
+        nextRoamDuration = snapshot.nextRoamDuration
+    }
 
     fun tick(): List<PetAction> {
         ticksInState++

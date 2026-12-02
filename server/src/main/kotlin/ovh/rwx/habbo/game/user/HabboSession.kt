@@ -442,7 +442,11 @@ class HabboSession(val channel: Channel) : AutoCloseable {
         return true
     }
 
-    internal fun restoreFromSnapshot(snapshot: ovh.rwx.habbo.handoff.SessionSnapshot): Boolean {
+    /**
+     * @param awaitInventory carrega o inventário antes de voltar (troca em andamento: os itens da grade são buscados
+     * nele); senão carrega em segundo plano, como no login.
+     */
+    internal fun restoreFromSnapshot(snapshot: ovh.rwx.habbo.handoff.SessionSnapshot, awaitInventory: Boolean = false): Boolean {
         release = snapshot.release
         releaseCheckReceived = true
         protocolEra = ProtocolEra.valueOf(snapshot.protocolEra)
@@ -454,6 +458,9 @@ class HabboSession(val channel: Channel) : AutoCloseable {
         )
         uniqueID = snapshot.uniqueId
         osInformation = snapshot.osInformation
+        gameSSOToken = snapshot.gameSSOToken
+        targetTeleportId = snapshot.targetTeleportId
+        teleportRoom = snapshot.teleportRoomId?.let { HabboGame.instance?.roomManager?.rooms?.get(it) }
         badgePointLimitsRequested.complete(Unit)
 
         if (snapshot.isBot) {
@@ -493,10 +500,12 @@ class HabboSession(val channel: Channel) : AutoCloseable {
         habboBadge = HabboBadge(this@HabboSession)
         habboInventory = HabboInventory(this@HabboSession)
 
+        if (awaitInventory) habboInventory.load()
+
         sessionScope.launch(Dispatchers.IO) {
             launch { habboBadge.load() }
             launch { habboMessenger.load() }
-            launch { habboInventory.load() }
+            if (!awaitInventory) launch { habboInventory.load() }
         }
 
         return true

@@ -53,14 +53,27 @@ hot-load plugin system.
   (handoff de FDs via Netty Epoll `SCM_RIGHTS` em `/opt/habbo/shared/run/handoff.sock`), com fallback automático para
   `restart`. `ExecReload` usa double-fork (`handoff-reload.sh`) para a nova JVM virar filha direta do PID 1 antes do
   `sd_notify(MAINPID=)`.
-- Flags: `--skip-build`, `--no-seamless`/`--hard-restart`, `--sync-camera`, `--status`, `--tail [N]`. `DEPLOY_TARGET`
-  sobrescreve o alvo.
+- Flags: `--skip-build`, `--no-seamless`/`--hard-restart`, `--sync-camera`, `--status`, `--tail [N]`,
+  `--game-wait=N`. `DEPLOY_TARGET` sobrescreve o alvo.
 - **Invariantes do handoff (`ovh.rwx.habbo.handoff`, `HabboServer.kt`)**:
+  - **Handoff completo = nada em memória se perde.** Todo estado novo que vive só em RAM entra no snapshot pelo gancho
+    do dono, nunca é descartado/resetado no quiesce: entidade → `RoomEntity`/`RoomHumanoid.captureHandoffState`/
+    `restoreHandoffState` (`EntityStateSnapshot`, prazos como ms restantes); mobi → `RoomItem.captureHandoff`
+    (extradata, posição, ticks, `interactingUsers`) e, se o interactor guarda algo fora do item,
+    `ItemInteractor.captureHandoffState`/`restoreHandoffState`; wired → `WiredItem.captureHandoffState` (só estado de
+    execução: a configuração vem do `setData()`); jogo de sala → `RoomGame.captureHandoffData`; tarefa que se reagenda
+    → `survivesHandoff = true` + codec em `RoomTaskHandoff` (as outras rodam na hora no `pauseForHandoff`); estado
+    global → `GlobalSnapshot`. Campos novos no payload SEMPRE com default (a JVM nova lê o payload da antiga).
+  - **Ordem na adoção**: salas etapa 1 (`prepareFromHandoff`: mobis sobre o banco, sem loop) → sessões/usuários →
+    global → salas etapa 2 (`finishHandoffRestore`: estado que referencia entidades, então o loop) → bytes pendentes
+    → `autoRead`. Referências cruzam como virtualId/itemId.
+  - **SnowWar**: partida em andamento não migra. O `deploy.sh` cria `handoff.sock.prepare` (o emulador segura partidas
+    novas e cria `.ready` sem arena rodando) e espera até `--game-wait` s antes do reload; lobbies migram.
   - **Hi-Lo**: `HiLoSequence.releaseAllUnusedBlocks()` roda em `quiesceForHandoff()` e `warmUp()` roda *depois* de
     `adoptFromHandoff()` (senão cada reload queima 1 bloco por sequência).
-  - **Sessão & `RoomUser`**: novos campos de protocolo (`HabboVersion.platform`/`releaseString`) ou estado visível do
-    avatar (`danceId`, `effect`, `handItem`, `statusMap`, `objectiveVector2`) entram em `HandoffSnapshot` +
-    `restoreFromSnapshot`/`restoreUser`; `"mv"` é removido na restauração com `updateNeeded = true` se estava andando.
+  - **Sessão & `RoomUser`**: novos campos de protocolo (`HabboVersion.platform`/`releaseString`) entram em
+    `SessionSnapshot` + `restoreFromSnapshot`; `"mv"` é removido na restauração e a caminhada é recalculada
+    (`resumeHandoffWalk`).
   - **WebSocket adotado**: pula `HttpServerCodec`/`WebSocketServerProtocolHandler` (usa `WebSocket13FrameDecoder`/
     `Encoder` + `HabboNettyWebSocketHandler`); `HabboSession.isWebSocket` checa `HabboNettyWebSocketHandler`.
   - **RC4 & `eventLoop` no quiesce**: `RC4Encryption` (`state`/`x`/`y`) não é thread-safe nem `volatile`. No

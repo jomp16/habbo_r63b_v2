@@ -35,6 +35,13 @@ class WiredAddonUnseen(room: Room, roomItem: RoomItem) : WiredAddon(room, roomIt
     override val addonType = WiredAddonType.UNSEEN
     private val seenEffects = mutableSetOf<Int>()
 
+    override fun captureHandoffState() = ovh.rwx.habbo.handoff.HandoffCodec.encode(seenEffects.toList())
+
+    override fun restoreHandoffState(state: com.fasterxml.jackson.databind.JsonNode) {
+        seenEffects.clear()
+        state.forEach { seenEffects.add(it.asInt()) }
+    }
+
     fun selectEffect(effects: List<WiredEffect>): WiredEffect? {
         if (effects.isEmpty()) return null
         val unseen = effects.filter { it.roomItem.id !in seenEffects }

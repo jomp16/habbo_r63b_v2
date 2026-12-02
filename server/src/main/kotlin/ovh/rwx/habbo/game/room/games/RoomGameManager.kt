@@ -24,6 +24,7 @@ import ovh.rwx.habbo.game.item.room.RoomItem
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.games.banzai.BattleBanzaiGame
 import ovh.rwx.habbo.game.room.user.RoomEntity
+import ovh.rwx.habbo.handoff.RoomGameSnapshot
 
 import java.util.concurrent.ConcurrentHashMap
 
@@ -32,17 +33,28 @@ class RoomGameManager(val room: Room) {
 
     fun getGame(gameType: RoomGameType) = games[gameType]
 
-    fun registerGame(gameType: RoomGameType) {
-        if (games.containsKey(gameType)) return
+    fun registerGame(gameType: RoomGameType): RoomGame? {
+        games[gameType]?.let { return it }
 
         val roomGame = when (gameType) {
             RoomGameType.BATTLE_BANZAI -> BattleBanzaiGame(room)
-            else -> null
+            else -> return null
         }
 
-        if (roomGame == null) return
+        return games.putIfAbsent(gameType, roomGame) ?: roomGame
+    }
 
-        games[gameType] = roomGame
+    fun captureHandoff(): List<RoomGameSnapshot> = games.map { (type, game) -> game.captureHandoff(type.name) }
+
+    fun restoreHandoff(snapshots: List<RoomGameSnapshot>) {
+        snapshots.forEach { snapshot ->
+            val type = runCatching { RoomGameType.valueOf(snapshot.type) }.getOrNull() ?: return@forEach
+            registerGame(type)?.restoreHandoff(snapshot)
+        }
+    }
+
+    fun unload() {
+        games.values.forEach { it.unload() }
     }
 
     fun onUserWalksOn(roomEntity: RoomEntity, roomItem: RoomItem) {
@@ -62,11 +74,12 @@ class RoomGameManager(val room: Room) {
     }
 
     fun getGameForItem(roomItem: RoomItem): RoomGame? {
-        return when (roomItem.furnishing.interactionType.roomGameKind) {
-            RoomGameKind.BATTLE_BANZAI -> games[RoomGameType.BATTLE_BANZAI]
-            RoomGameKind.FREEZE -> games[RoomGameType.FREEZE]
-            null -> null
+        val gameType = when (roomItem.furnishing.interactionType.roomGameKind) {
+            RoomGameKind.BATTLE_BANZAI -> RoomGameType.BATTLE_BANZAI
+            RoomGameKind.FREEZE -> RoomGameType.FREEZE
+            null -> return null
         }
+        return games[gameType] ?: registerGame(gameType)
     }
 
     fun tick() {

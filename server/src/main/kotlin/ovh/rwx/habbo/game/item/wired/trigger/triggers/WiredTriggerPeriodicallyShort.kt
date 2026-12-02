@@ -61,6 +61,12 @@ class WiredTriggerPeriodicallyShort(room: Room, roomItem: RoomItem) : WiredTrigg
         delayState = 0
     }
 
+    override fun captureHandoffState() = ovh.rwx.habbo.handoff.HandoffCodec.encode(delayState)
+
+    override fun restoreHandoffState(state: com.fasterxml.jackson.databind.JsonNode) {
+        delayState = state.asInt()
+    }
+
     companion object : WiredDefaultDataFactory {
         @Suppress("unused")
         override fun getDefaultWiredData() = WiredData(0, 0, emptyList(), "", listOf(1), "")

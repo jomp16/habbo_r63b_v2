@@ -45,6 +45,47 @@ class SnowWarManager {
     @Volatile
     var forcedArenaId: Int? = null
 
+    /**
+     * Deploy seamless em preparação: lobbies seguem aceitando jogadores, mas nenhuma partida começa (uma arena em
+     * andamento não migra no handoff). Ligado pelo `.prepare` do deploy e durante o quiesce.
+     */
+    @Volatile
+    var holdNewGames: Boolean = false
+
+    val hasRunningGames: Boolean
+        get() = lobbies.values.any { it.started }
+
+    // --- Handoff (seamless deploy) ---
+
+    fun captureHandoff(): Pair<List<ovh.rwx.habbo.handoff.SnowWarLobbySnapshot>, Int> {
+        val running = lobbies.values.filter { it.started }
+        if (running.isNotEmpty()) {
+            log.warn("[SnowWar] Handoff with {} running game(s): they don't migrate and will be lost", running.size)
+        }
+        return lobbies.values.filter { !it.started }.map { it.captureHandoff() } to lobbyIdCounter.get()
+    }
+
+    fun restoreHandoff(
+        snapshots: List<ovh.rwx.habbo.handoff.SnowWarLobbySnapshot>,
+        nextLobbyId: Int,
+        sessionOf: (Int) -> HabboSession?
+    ) {
+        if (nextLobbyId > lobbyIdCounter.get()) lobbyIdCounter.set(nextLobbyId)
+        snapshots.forEach { snapshot ->
+            val lobby = SnowWarLobby(
+                gameId = snapshot.gameId,
+                levelName = snapshot.levelName,
+                gameType = snapshot.gameType,
+                fieldType = SnowWarFieldType.fromId(snapshot.fieldTypeId),
+                numberOfTeams = snapshot.numberOfTeams,
+                maximumPlayers = snapshot.maximumPlayers,
+                owningPlayerName = snapshot.owningPlayerName,
+            )
+            lobby.restoreHandoff(snapshot, sessionOf)
+            if (lobby.users.values.any { it.isRealPlayer }) lobbies[lobby.gameId] = lobby
+        }
+    }
+
     fun getEffectiveFieldType(): SnowWarFieldType {
         val forced = forcedArenaId ?: HabboServer.habboConfig.gameConfig.snowwar.forcedArenaId.takeIf { it > 0 }
         return if (forced != null && forced > 0) {

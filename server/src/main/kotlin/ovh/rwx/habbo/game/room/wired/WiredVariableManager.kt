@@ -35,6 +35,9 @@ import ovh.rwx.habbo.game.room.games.GameTeam
 import ovh.rwx.habbo.game.room.user.*
 import ovh.rwx.habbo.util.Vector2
 import ovh.rwx.habbo.util.Vector3
+import ovh.rwx.habbo.handoff.HandoffCodec
+import ovh.rwx.habbo.handoff.VariableValueSnapshot
+import ovh.rwx.habbo.handoff.WiredVariablesSnapshot
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
 
@@ -781,6 +784,52 @@ class WiredVariableManager(private val room: Room) {
             val def = definitions[varId]
             def != null && def.availabilityType.isPersistent
         }
+    }
+
+    // --- Handoff (seamless deploy) ---
+
+    /** Todos os valores (persistentes e temporários): a sala nova só relê os persistentes do banco. */
+    fun captureHandoff(): WiredVariablesSnapshot {
+        fun WiredVariableValue.toSnapshot() = VariableValueSnapshot(
+            variableId = variableId,
+            value = HandoffCodec.typed(value),
+            createdAt = createdAt.toString(),
+            updatedAt = updatedAt.toString(),
+            ownerId = ownerId,
+            ownerType = ownerType.name,
+        )
+        return WiredVariablesSnapshot(
+            room = roomValues.values.map { it.toSnapshot() },
+            users = userValues.values.flatMap { map -> map.values.map { it.toSnapshot() } },
+            furni = furniValues.values.flatMap { map -> map.values.map { it.toSnapshot() } },
+        )
+    }
+
+    /**
+     * Substitui os valores pelos do snapshot. As definições das variáveis de usuário persistentes vêm do banco
+     * ([loadUserVariables], que o join normal chamaria); as demais já foram registradas pelos wireds e pelo load da sala.
+     */
+    fun restoreHandoff(snapshot: WiredVariablesSnapshot) {
+        fun VariableValueSnapshot.toValue() = WiredVariableValue(
+            variableId = variableId,
+            value = HandoffCodec.untyped(value),
+            createdAt = LocalDateTime.parse(createdAt),
+            updatedAt = LocalDateTime.parse(updatedAt),
+            ownerId = ownerId,
+            ownerType = runCatching { VariableOwnerType.valueOf(ownerType) }.getOrDefault(VariableOwnerType.ROOM),
+        )
+
+        if (!room.roomData.virtual) {
+            snapshot.users.map { it.ownerId }.toSet().forEach { loadUserVariables(it) }
+        }
+
+        roomValues.clear()
+        snapshot.room.forEach { roomValues[it.variableId] = it.toValue() }
+        userValues.clear()
+        snapshot.users.forEach { userValues.computeIfAbsent(it.ownerId) { ConcurrentHashMap() }[it.variableId] = it.toValue() }
+        furniValues.clear()
+        snapshot.furni.forEach { furniValues.computeIfAbsent(it.ownerId) { ConcurrentHashMap() }[it.variableId] = it.toValue() }
+        markDirty()
     }
 
     fun loadUserVariables(userId: Int) {

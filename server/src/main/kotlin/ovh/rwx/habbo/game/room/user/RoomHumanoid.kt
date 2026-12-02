@@ -24,6 +24,7 @@ import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 import ovh.rwx.habbo.game.HabboGame
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.tasks.*
+import ovh.rwx.habbo.handoff.EntityStateSnapshot
 import ovh.rwx.habbo.util.Vector3
 import java.util.concurrent.TimeUnit
 
@@ -100,6 +101,42 @@ abstract class RoomHumanoid(
         }
     }
 
+    override fun captureHandoffState(): EntityStateSnapshot = super.captureHandoffState().copy(
+        idle = idle,
+        idleCount = idleCount,
+        ticks = ticks,
+        currentTick = currentTick,
+        handItemTicks = handItemTicks,
+        handItemCurrentTick = handItemCurrentTick,
+        headResetTick = headResetTick,
+        handleVendingId = handleVendingId,
+        typing = typing,
+        danceId = danceId,
+        handItem = handItem,
+    )
+
+    override fun restoreHandoffState(state: EntityStateSnapshot) {
+        super.restoreHandoffState(state)
+        suppressBroadcast = true
+        try {
+            idle = state.idle
+            // o setter de idle mexe no contador: o valor capturado vem por último
+            idleCount = state.idleCount
+            ticks = state.ticks
+            currentTick = state.currentTick
+            handItemTicks = state.handItemTicks
+            handItemCurrentTick = state.handItemCurrentTick
+            headResetTick = state.headResetTick
+            handleVendingId = state.handleVendingId
+            typing = state.typing
+            danceId = state.danceId
+            handItem = state.handItem
+        } finally {
+            suppressBroadcast = false
+        }
+    }
+
+    /** Payload de uma instância antiga, sem [EntityStateSnapshot]. */
     internal fun restoreSilentState(
         idle: Boolean,
         danceId: Int,

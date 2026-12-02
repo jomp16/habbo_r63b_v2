@@ -35,6 +35,12 @@ class WiredAddonExecuteInOrder(room: Room, roomItem: RoomItem) : WiredAddon(room
     override val addonType = WiredAddonType.EXECUTE_IN_ORDER
     private var currentIndex = 0
 
+    override fun captureHandoffState() = ovh.rwx.habbo.handoff.HandoffCodec.encode(currentIndex)
+
+    override fun restoreHandoffState(state: com.fasterxml.jackson.databind.JsonNode) {
+        currentIndex = state.asInt()
+    }
+
     fun selectEffect(effects: List<WiredEffect>): WiredEffect? {
         if (effects.isEmpty()) return null
         val effect = effects[currentIndex % effects.size]

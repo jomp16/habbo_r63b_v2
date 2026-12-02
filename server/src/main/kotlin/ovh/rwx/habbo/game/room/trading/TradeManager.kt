@@ -24,6 +24,7 @@ import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 import ovh.rwx.habbo.communication.outgoing.trading.TradingOpenFailedResponse
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.user.RoomUser
+import ovh.rwx.habbo.handoff.TradeSnapshot
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -269,6 +270,25 @@ class TradeManager(private val room: Room) {
      * Limpa todas as trocas ativas.
      * Usado quando a room é descarregada.
      */
+    // --- Handoff (seamless deploy) ---
+
+    fun captureHandoff(): List<TradeSnapshot> = activeTrades.values
+        .filter { it.state != TradeState.COMPLETED && it.state != TradeState.CANCELLED }
+        .map { it.captureHandoff() }
+
+    /** Com as entidades já restauradas e o inventário dos dois lados carregado. */
+    fun restoreHandoff(snapshots: List<TradeSnapshot>) {
+        snapshots.forEach { snapshot ->
+            val user1 = room.userManager.entities[snapshot.user1VirtualId] as? RoomUser ?: return@forEach
+            val user2 = room.userManager.entities[snapshot.user2VirtualId] as? RoomUser ?: return@forEach
+            val trade = Trade(room, user1, user2)
+            trade.restoreHandoff(snapshot)
+            activeTrades[minOf(user1.virtualID, user2.virtualID)] = trade
+            userTradeMap[user1.virtualID] = trade
+            userTradeMap[user2.virtualID] = trade
+        }
+    }
+
     fun clearAllTrades() {
         activeTrades.values.forEach { trade ->
             trade.onUserDisconnect()

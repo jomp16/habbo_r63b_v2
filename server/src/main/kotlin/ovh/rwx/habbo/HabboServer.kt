@@ -423,6 +423,7 @@ object HabboServer : AutoCloseable {
                         resumeFromFailedHandoff()
                     }
                 ).also { it.start() }
+                watchHandoffPrepare(this.handoffSocketPath!!)
             }
 
             isRunning = true
@@ -561,30 +562,25 @@ object HabboServer : AutoCloseable {
                 serverChannels += fastFoodWebSocketServerBootstrap.bind(habboConfig.fastFoodWsPort).sync().channel()
             }
 
+            // Etapa 1 das salas: mobis como estavam em memória + mascotes; o loop só volta na etapa 2
             val restoredRooms = java.util.concurrent.ConcurrentHashMap<Int, ovh.rwx.habbo.game.room.Room>()
             if (payload.rooms.isNotEmpty()) {
                 runBlocking(Dispatchers.IO.limitedParallelism(6)) {
                     payload.rooms.map { roomSnap ->
                         async {
                             val room = habboGame.roomManager.rooms[roomSnap.roomId] ?: return@async
-                            habboGame.roomManager.roomTaskManager.registerRestoredRoom(
-                                room,
-                                roomSnap.tickCounter,
-                                roomSnap.rollerCounter,
-                                roomSnap.roomTimer
-                            )
-                            room.userManager.reconcilePetPositions(
-                                roomSnap.pets.map {
-                                    ovh.rwx.habbo.game.room.managers.RoomUserManager.PetRestoreInfo(
-                                        it.petId, it.virtualId, it.x, it.y, it.z, it.headRotation, it.bodyRotation
-                                    )
-                                }
-                            )
+                            if (!habboGame.roomManager.roomTaskManager.registerRestoredRoom(room, roomSnap)) return@async
+                            room.userManager.reconcilePets(roomSnap.pets)
                             restoredRooms[roomSnap.roomId] = room
                         }
                     }.awaitAll()
                 }
             }
+
+            // quem está numa troca precisa do inventário carregado antes da troca ser recriada
+            val tradingUsers = payload.rooms.flatMap { room ->
+                room.trades.flatMap { listOf(room.roomId to it.user1VirtualId, room.roomId to it.user2VirtualId) }
+            }.toSet()
 
             val preparedSessions = if (payload.sessions.isNotEmpty()) {
                 runBlocking(Dispatchers.IO.limitedParallelism(8)) {
@@ -596,12 +592,18 @@ object HabboServer : AutoCloseable {
                             ch.config().setOption(ChannelOption.SO_KEEPALIVE, true)
 
                             val session = ovh.rwx.habbo.game.user.HabboSession(ch)
-                            val ok = session.restoreFromSnapshot(snap)
+                            val inTrade = snap.currentRoomId != null && snap.roomUser != null &&
+                                    (snap.currentRoomId to snap.roomUser.virtualId) in tradingUsers
+                            val ok = session.restoreFromSnapshot(snap, awaitInventory = inTrade)
                             Triple(snap, ch, if (ok) session else null)
                         }
                     }.awaitAll()
                 }
             } else emptyList()
+
+            // bytes que chegaram durante o quiesce: só depois de todo o estado restaurado (um handler de troca, por
+            // exemplo, não pode rodar antes da troca existir)
+            val pendingReads = mutableListOf<() -> Unit>()
 
             preparedSessions.forEach { (snap, ch, session) ->
                 if (session == null) {
@@ -648,19 +650,24 @@ object HabboServer : AutoCloseable {
                         danceId = ru.danceId,
                         handItem = ru.handItem,
                         effectId = ru.effectId,
-                        statuses = ru.statuses
+                        statuses = ru.statuses,
+                        state = ru.state
                     )
-                    if (restoredUser != null && ru.objectiveX != null && ru.objectiveY != null) {
+                    // payload de uma instância antiga (sem state): retoma a caminhada como antes
+                    if (ru.state == null && restoredUser != null && ru.objectiveX != null && ru.objectiveY != null) {
                         restoredUser.moveTo(
                             ovh.rwx.habbo.util.Vector2(ru.objectiveX, ru.objectiveY),
                             ru.objectiveRotation
                         )
                     }
+                } else if (snap.currentRoomId != null) {
+                    // esperando a campainha: currentRoom sem entidade (quem atende procura a sessão por ele)
+                    session.currentRoom = restoredRooms[snap.currentRoomId] ?: habboGame.roomManager.rooms[snap.currentRoomId]
                 }
 
                 val pendingRc4 = if (snap.pendingRc4BytesB64.isNotEmpty()) decoder.decode(snap.pendingRc4BytesB64) else ByteArray(0)
                 val pendingDec = if (snap.pendingDecoderBytesB64.isNotEmpty()) decoder.decode(snap.pendingDecoderBytesB64) else ByteArray(0)
-                if (pendingRc4.isNotEmpty() || pendingDec.isNotEmpty()) {
+                if (pendingRc4.isNotEmpty() || pendingDec.isNotEmpty()) pendingReads += {
                     ch.eventLoop().execute {
                         if (pendingRc4.isNotEmpty()) {
                             ch.pipeline().fireChannelRead(io.netty.buffer.Unpooled.wrappedBuffer(pendingRc4))
@@ -676,6 +683,28 @@ object HabboServer : AutoCloseable {
                 adoptedChannels += ch
             }
 
+            // estado fora das salas (as sessões já existem)
+            payload.global?.let { global ->
+                runCatching {
+                    habboGame.cameraManager.restoreHandoff(global.cameraPictures)
+                    habboGame.chestManager.tradeService.restoreHandoff(global.chestTrades)
+                    habboGame.snowWarManager.restoreHandoff(global.snowWarLobbies, global.snowWarNextLobbyId) {
+                        habboSessionManager.getHabboSessionById(it)
+                    }
+                }.onFailure { log.warn("Handoff: failed to restore global state", it) }
+            }
+
+            // Etapa 2 das salas (usuários já dentro): mobis/wired em execução, variáveis, jogos, trocas, tarefas; o loop volta
+            if (restoredRooms.isNotEmpty()) {
+                val roomSnapshots = payload.rooms.associateBy { it.roomId }
+                runBlocking(Dispatchers.Default.limitedParallelism(4)) {
+                    restoredRooms.values.map { room ->
+                        async { roomSnapshots[room.roomData.id]?.let { room.finishHandoffRestore(it) } }
+                    }.awaitAll()
+                }
+            }
+
+            pendingReads.forEach { it() }
             adoptedChannels.forEach { it.config().isAutoRead = true }
             ovh.rwx.habbo.handoff.SystemdNotify.notifyReady()
             received.sendAck()
@@ -692,6 +721,8 @@ object HabboServer : AutoCloseable {
     private fun quiesceForHandoff(): Pair<ovh.rwx.habbo.handoff.HandoffPayload, List<Int>> {
         log.info("Quiescing server for seamless handoff...")
         habboGame.pausedForHandoff = true
+        // nenhuma partida de SnowWar começa entre o snapshot dos lobbies e a saída
+        habboGame.snowWarManager.holdNewGames = true
         habboSessionManager.stopHeartbeat()
         ovh.rwx.habbo.metrics.ServerMetrics.stop()
 
@@ -789,7 +820,8 @@ object HabboServer : AutoCloseable {
                     statuses = ru.statusMap.mapValues { it.value.second },
                     objectiveX = ru.objectiveVector2?.x,
                     objectiveY = ru.objectiveVector2?.y,
-                    objectiveRotation = ru.objectiveRotation
+                    objectiveRotation = ru.objectiveRotation,
+                    state = ru.captureHandoffState()
                 )
             } else null
 
@@ -812,44 +844,49 @@ object HabboServer : AutoCloseable {
                 pendingRc4BytesB64 = encoder.encodeToString(captured.pendingRc4),
                 pendingDecoderBytesB64 = encoder.encodeToString(captured.pendingDec),
                 currentRoomId = session.currentRoom?.roomData?.id,
-                roomUser = roomUserSnap
+                roomUser = roomUserSnap,
+                targetTeleportId = session.targetTeleportId,
+                teleportRoomId = session.teleportRoom?.roomData?.id,
+                gameSSOToken = session.gameSSOToken,
             )
         }
 
+        // uma sala que falha na captura vai sem estado (só os usuários voltam), em vez de derrubar o deploy inteiro
         val roomSnapshots = activeRooms.map { room ->
-            val pets = room.userManager.entities.values
-                .filterIsInstance<ovh.rwx.habbo.game.room.user.RoomPet>()
-                .map { pet ->
-                    ovh.rwx.habbo.handoff.PetSnapshot(
-                        petId = pet.petData.id,
-                        virtualId = pet.virtualID,
-                        x = pet.currentVector3.x,
-                        y = pet.currentVector3.y,
-                        z = pet.currentVector3.z,
-                        headRotation = pet.headRotation,
-                        bodyRotation = pet.bodyRotation
-                    )
-                }
-            ovh.rwx.habbo.handoff.RoomSnapshot(
-                roomId = room.roomData.id,
-                tickCounter = room.tickCounter,
-                rollerCounter = room.rollerCounter.get(),
-                roomTimer = room.roomTimer.get(),
-                pets = pets
-            )
+            runCatching { room.captureHandoff() }.getOrElse {
+                log.error("Handoff: failed to capture room {}, sending it without state", room.roomData.id, it)
+                ovh.rwx.habbo.handoff.RoomSnapshot(
+                    roomId = room.roomData.id,
+                    tickCounter = room.tickCounter,
+                    rollerCounter = room.rollerCounter.get(),
+                    roomTimer = room.roomTimer.get(),
+                    pets = emptyList(),
+                )
+            }
         }
+
+        val (snowWarLobbies, snowWarNextLobbyId) = habboGame.snowWarManager.captureHandoff()
+        val global = ovh.rwx.habbo.handoff.GlobalSnapshot(
+            cameraPictures = habboGame.cameraManager.captureHandoff(),
+            chestTrades = habboGame.chestManager.tradeService.captureHandoff(),
+            snowWarLobbies = snowWarLobbies,
+            snowWarNextLobbyId = snowWarNextLobbyId,
+        )
 
         return ovh.rwx.habbo.handoff.HandoffPayload(
-            schemaVersion = 1,
+            schemaVersion = 2,
             listenerTypes = listenerTypes,
             sessions = sessionSnapshots,
-            rooms = roomSnapshots
+            rooms = roomSnapshots,
+            global = global,
         ) to fds
     }
 
     private fun resumeFromFailedHandoff() {
         log.warn("Resuming server after failed handoff...")
         habboGame.pausedForHandoff = false
+        // o watcher do .prepare religa se o deploy ainda estiver esperando
+        habboGame.snowWarManager.holdNewGames = false
         WriteBehindManager.resume(applicationScope)
         habboGame.roomManager.roomTaskManager.rooms.forEach { it.resumeAfterFailedHandoff() }
         pluginManager.loadPlugins(ClassIndex.classesOf(ClassIndex.Kind.PLUGIN_LISTENER).map { it.asSubclass(PluginListener::class.java) })
@@ -860,6 +897,37 @@ object HabboServer : AutoCloseable {
         }
         habboSessionManager.startHeartbeat(serverScheduledExecutor, habboConfig.heartbeatIntervalSeconds)
         ovh.rwx.habbo.metrics.ServerMetrics.start(habboConfig.metricsSampleIntervalMs)
+    }
+
+    /**
+     * O deploy (`scripts/deploy.sh`) cria `<socket>.prepare` antes do reload: enquanto ele existir, nenhuma partida de
+     * SnowWar começa, e `<socket>.ready` aparece quando nenhuma arena está rodando (partida em andamento não migra).
+     * Um `.prepare` esquecido (deploy abortado) expira em 15 min.
+     */
+    private fun watchHandoffPrepare(socketPath: String) {
+        val prepare = java.nio.file.Path.of("$socketPath.prepare")
+        val ready = java.nio.file.Path.of("$socketPath.ready")
+        var announced = false
+        serverScheduledExecutor.scheduleWithFixedDelay({
+            try {
+                val pending = java.nio.file.Files.exists(prepare) &&
+                        java.nio.file.Files.getLastModifiedTime(prepare).toInstant()
+                            .isAfter(java.time.Instant.now().minusSeconds(900))
+                val snowWar = habboGame.snowWarManager
+                if (!habboGame.pausedForHandoff) snowWar.holdNewGames = pending
+                if (pending != announced) {
+                    log.info(if (pending) "Deploy preparing: holding new SnowWar games" else "Deploy preparation over: SnowWar games released")
+                    announced = pending
+                }
+                if (pending && !snowWar.hasRunningGames) {
+                    if (java.nio.file.Files.notExists(ready)) java.nio.file.Files.createFile(ready)
+                } else {
+                    java.nio.file.Files.deleteIfExists(ready)
+                }
+            } catch (e: Exception) {
+                log.warn("Handoff prepare watcher failed", e)
+            }
+        }, 1, 1, java.util.concurrent.TimeUnit.SECONDS)
     }
 
     private fun finalizeHandoffExit() {

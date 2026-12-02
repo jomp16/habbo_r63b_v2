@@ -19,6 +19,7 @@
 
 package ovh.rwx.habbo.game.item
 
+import com.fasterxml.jackson.databind.JsonNode
 import ovh.rwx.habbo.game.item.room.RoomItem
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.user.RoomEntity
@@ -42,5 +43,15 @@ abstract class ItemInteractor {
     }
 
     open fun onUserWalksOff(room: Room, roomEntity: RoomEntity, roomItem: RoomItem) {
+    }
+
+    /**
+     * Handoff: estado do interactor para [roomItem] que não está no próprio item (extradata, ticks e
+     * `interactingUsers` já viajam com o mobi). Interactors são compartilhados entre salas: guarde só o do item.
+     */
+    open fun captureHandoffState(roomItem: RoomItem): JsonNode? = null
+
+    /** Chamado com as entidades já restauradas e antes do loop da sala voltar. */
+    open fun restoreHandoffState(room: Room, roomItem: RoomItem, state: JsonNode) {
     }
 }

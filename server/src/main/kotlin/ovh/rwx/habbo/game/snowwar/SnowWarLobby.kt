@@ -30,6 +30,8 @@ import ovh.rwx.habbo.game.snowwar.enums.SnowWarFieldType
 import ovh.rwx.habbo.game.snowwar.enums.SnowWarStageState
 import ovh.rwx.habbo.game.snowwar.enums.SnowWarTeam
 import ovh.rwx.habbo.game.user.HabboSession
+import ovh.rwx.habbo.handoff.SnowWarLobbyPlayerSnapshot
+import ovh.rwx.habbo.handoff.SnowWarLobbySnapshot
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ThreadLocalRandom
@@ -57,6 +59,59 @@ class SnowWarLobby(
     var countdownStarted: Boolean = false
         private set
     private var countdownFuture: ScheduledFuture<*>? = null
+
+    // --- Handoff (seamless deploy): só lobbies ainda não iniciados migram ---
+
+    internal fun captureHandoff() = SnowWarLobbySnapshot(
+        gameId = gameId,
+        levelName = levelName,
+        gameType = gameType,
+        fieldTypeId = fieldType.id,
+        numberOfTeams = numberOfTeams,
+        maximumPlayers = maximumPlayers,
+        owningPlayerName = owningPlayerName,
+        players = users.values.map { user ->
+            SnowWarLobbyPlayerSnapshot(
+                userId = user.userId,
+                team = user.team.id,
+                botName = user.botData?.name,
+                botFigure = user.botData?.figure,
+                botGender = user.botData?.gender,
+                botMission = user.botData?.mission,
+            )
+        },
+        countdownRemainingMs = if (countdownStarted) {
+            countdownFuture?.getDelay(TimeUnit.MILLISECONDS)?.coerceAtLeast(0) ?: 0
+        } else null,
+    )
+
+    /** Sem mensagens: o cliente de cada jogador já está na tela do lobby. */
+    internal fun restoreHandoff(snapshot: SnowWarLobbySnapshot, sessionOf: (Int) -> HabboSession?) {
+        snapshot.players.forEach { player ->
+            val team = SnowWarTeam.fromId(player.team)
+            val user = if (player.botName != null) {
+                SnowWarUser(
+                    session = null,
+                    team = team,
+                    botData = SnowWarBotData(
+                        player.userId,
+                        player.botName,
+                        player.botFigure ?: "",
+                        player.botGender ?: "M",
+                        player.botMission ?: ""
+                    )
+                )
+            } else {
+                SnowWarUser(sessionOf(player.userId) ?: return@forEach, team)
+            }
+            users[user.userId] = user
+        }
+        if (users.values.none { it.isRealPlayer }) return
+        snapshot.countdownRemainingMs?.let { remaining ->
+            countdownStarted = true
+            countdownFuture = HabboServer.serverScheduledExecutor.schedule({ startGame() }, remaining, TimeUnit.MILLISECONDS)
+        }
+    }
 
     fun sendHabboResponse(header: Outgoing, vararg params: Any) {
         users.values.forEach { it.session?.sendHabboResponse(header, *params) }
@@ -248,6 +303,11 @@ class SnowWarLobby(
 
     fun startGame() {
         if (started || users.isEmpty()) return
+        // deploy aguardando as arenas esvaziarem (partida em andamento não migra no handoff): adia o início
+        if (HabboServer.habboGame.snowWarManager.holdNewGames) {
+            countdownFuture = HabboServer.serverScheduledExecutor.schedule({ startGame() }, 1, TimeUnit.SECONDS)
+            return
+        }
         started = true
         countdownFuture?.cancel(true)
         countdownFuture = null

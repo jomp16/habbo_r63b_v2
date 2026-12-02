@@ -25,4 +25,11 @@ interface IRoomTask {
     // Por padrão é false (500ms). Mude para true em tarefas de movimento/rollers.
     val highFrequency: Boolean
         get() = false
+
+    /**
+     * Handoff: true para tarefas que atravessam ticks (se reagendam). Essas viajam no snapshot via
+     * [ovh.rwx.habbo.game.room.tasks.RoomTaskHandoff]; as demais são executadas na hora, antes do snapshot.
+     */
+    val survivesHandoff: Boolean
+        get() = false
 }

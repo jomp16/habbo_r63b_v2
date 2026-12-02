@@ -19,19 +19,18 @@
 
 package ovh.rwx.habbo.game.room.games.banzai
 
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
-import ovh.rwx.habbo.HabboServer
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
+import ovh.rwx.habbo.game.HabboGame
 import ovh.rwx.habbo.game.item.InteractionType
+import ovh.rwx.habbo.game.item.interactors.TimerItemInteractor
 import ovh.rwx.habbo.game.item.room.RoomItem
 import ovh.rwx.habbo.game.item.wired.trigger.EmptyTriggerData
 import ovh.rwx.habbo.game.item.wired.trigger.GameTriggerData
 import ovh.rwx.habbo.game.item.wired.trigger.triggers.WiredTriggerGameEnds
 import ovh.rwx.habbo.game.item.wired.trigger.triggers.WiredTriggerGameStarts
 import ovh.rwx.habbo.game.item.wired.trigger.triggers.WiredTriggerScoreAchieved
+import ovh.rwx.habbo.game.room.IRoomTask
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.games.GameTeam
 import ovh.rwx.habbo.game.room.games.RoomGame
@@ -44,16 +43,88 @@ import ovh.rwx.habbo.game.room.user.RoomUser
 import ovh.rwx.habbo.game.room.user.RoomUserEffect
 import ovh.rwx.habbo.util.Direction
 import ovh.rwx.habbo.util.Vector2
+import ovh.rwx.habbo.handoff.HandoffCodec
+import com.fasterxml.jackson.databind.JsonNode
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.time.Duration.Companion.milliseconds
+import java.util.concurrent.ConcurrentLinkedQueue
+import java.util.concurrent.atomic.AtomicLong
 
 class BattleBanzaiGame(room: Room) : RoomGame(room) {
-    private val userTeams = mutableMapOf<Int, GameTeam>()
-    private val gateAssignments = mutableMapOf<Int, Int>() // userId -> gateId
-    private val pendingTileUpdates = mutableListOf<Pair<RoomUser, RoomItem>>()
-    private val movingPucks = mutableSetOf<Int>() // IDs dos pucks em movimento
+    private val stateLock = Any()
+    private val userTeams = ConcurrentHashMap<Int, GameTeam>()
+    private val gateAssignments = ConcurrentHashMap<Int, Int>() // userId -> gateId
+    private val pendingTileUpdates = ConcurrentLinkedQueue<Pair<RoomUser, RoomItem>>()
+    private val movingPucks: MutableSet<Int> = ConcurrentHashMap.newKeySet()
     private val puckLastMoveTime = ConcurrentHashMap<Int, Long>()
-    private val puckJobs = ConcurrentHashMap<Int, Job>()
+    private val puckGenerations = ConcurrentHashMap<Int, AtomicLong>()
+
+    @Volatile
+    private var activeFlickerTask: BattleBanzaiTilesFlickerTask? = null
+
+    // --- Handoff (seamless deploy) ---
+
+    internal data class BanzaiHandoff(
+        val userTeams: Map<Int, String> = emptyMap(),
+        val gateAssignments: Map<Int, Int> = emptyMap(),
+        /** virtualId → itemId, na ordem da fila */
+        val pendingTileUpdates: List<Pair<Int, Int>> = emptyList(),
+        val movingPucks: List<Int> = emptyList(),
+        val puckLastMoveTime: Map<Int, Long> = emptyMap(),
+        val puckGenerations: Map<Int, Long> = emptyMap(),
+    )
+
+    override fun captureHandoffData(): JsonNode = synchronized(stateLock) {
+        HandoffCodec.encode(
+            BanzaiHandoff(
+                userTeams = userTeams.mapValues { it.value.name },
+                gateAssignments = gateAssignments.toMap(),
+                pendingTileUpdates = pendingTileUpdates.map { it.first.virtualID to it.second.id },
+                movingPucks = movingPucks.toList(),
+                puckLastMoveTime = puckLastMoveTime.toMap(),
+                puckGenerations = puckGenerations.mapValues { it.value.get() },
+            )
+        )
+    }
+
+    override fun restoreHandoffData(data: JsonNode) {
+        val snapshot = HandoffCodec.decode<BanzaiHandoff>(data)
+        synchronized(stateLock) {
+            userTeams.clear()
+            snapshot.userTeams.forEach { (userId, team) ->
+                runCatching { GameTeam.valueOf(team) }.getOrNull()?.let { userTeams[userId] = it }
+            }
+            gateAssignments.clear()
+            gateAssignments.putAll(snapshot.gateAssignments)
+            pendingTileUpdates.clear()
+            snapshot.pendingTileUpdates.forEach { (virtualId, itemId) ->
+                val user = room.userManager.entities[virtualId] as? RoomUser ?: return@forEach
+                val item = room.itemManager.items[itemId] ?: return@forEach
+                pendingTileUpdates.offer(user to item)
+            }
+            movingPucks.clear()
+            movingPucks.addAll(snapshot.movingPucks)
+            puckLastMoveTime.clear()
+            puckLastMoveTime.putAll(snapshot.puckLastMoveTime)
+            puckGenerations.clear()
+            snapshot.puckGenerations.forEach { (puckId, generation) -> puckGenerations[puckId] = AtomicLong(generation) }
+        }
+    }
+
+    /** O flicker restaurado volta a ser o cancelável por start()/unload(). */
+    internal fun adoptFlickerTask(task: BattleBanzaiTilesFlickerTask) {
+        activeFlickerTask = task
+    }
+
+    internal fun restorePuckStep(
+        puck: RoomItem,
+        kicker: RoomUser,
+        direction: Int,
+        gameTeam: GameTeam?,
+        totalSteps: Int,
+        nextStep: Int,
+        generation: Long,
+        remainingTicks: Int
+    ): IRoomTask = BanzaiPuckStepTask(puck, kicker, direction, gameTeam, totalSteps, nextStep, generation, remainingTicks)
 
     companion object {
         private val TEAM_EFFECTS = mapOf(
@@ -65,11 +136,15 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
     }
 
     override fun start() {
-        if (running) return
-        running = true
-
-        // Limpa tiles pendentes de antes do jogo iniciar
-        pendingTileUpdates.clear()
+        synchronized(stateLock) {
+            if (running) return
+            running = true
+            paused = false
+            activeFlickerTask?.cancel()
+            activeFlickerTask = null
+            cancelAllPucks()
+            pendingTileUpdates.clear()
+        }
 
         // Reset da arena ANTES de iniciar
         resetTiles()
@@ -80,7 +155,11 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
     }
 
     override fun pause() {
-        if (!running) return
+        synchronized(stateLock) {
+            if (!running) return
+            running = false
+            paused = true
+        }
 
         // Reseta tiles que ficaram em "1" (não foram pintados) para "0"
         room.itemManager.items.values
@@ -89,30 +168,39 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
                 it.extraData = "0"
                 it.update(updateDb = false, updateClient = true)
             }
-
-        running = false
     }
 
     override fun resume() {
-        if (running) return
+        synchronized(stateLock) {
+            if (running || !paused) return
+            running = true
+            paused = false
+        }
 
         // Reseta tiles "0" para "1"
         room.itemManager.items.values
-            .filter { it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE && it.extraData == "1" }
+            .filter { it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE && it.extraData == "0" }
             .forEach {
                 it.extraData = "1"
                 it.update(updateDb = false, updateClient = true)
             }
-
-        running = true
     }
 
     override fun stop() {
-        if (!running) return
-        running = false
+        synchronized(stateLock) {
+            if (!running && !paused) return
+            running = false
+            paused = false
+            pendingTileUpdates.clear()
+            cancelAllPucks()
+        }
 
-        // Limpa tiles pendentes
-        pendingTileUpdates.clear()
+        // Para relógios Banzai ainda ativos (ex: fim antecipado quando todos os tiles travam)
+        room.itemManager.items.values
+            .filter { it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_COUNTER }
+            .forEach { counter ->
+                (counter.furnishing.interactor as? TimerItemInteractor)?.stopTimer(counter)
+            }
 
         // 2. Reseta tiles que ficaram em "1" (não foram pintados) para "0"
         room.itemManager.items.values
@@ -130,36 +218,32 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
         // 4. Feedback nos jogadores e efeito de piscar (se não for empate)
         if (!isDraw && winningTeams.isNotEmpty()) {
             val winningTeam = winningTeams.first()
+            val teamScore = teamScores[winningTeam] ?: 0
 
             // Jogadores acenam e ganham achievements
             userTeams.forEach { (userId, team) ->
                 room.userManager.entities.values.filterIsInstance<RoomUser>()
                     .find { it.habboSession.userInformation.id == userId }?.let { entity ->
-                    // ACH_BattleBallPlayer: jogar Battle Banzai
-                    entity.habboSession.let {
-                        HabboServer.habboGame.achievementManager.progress(
-                            it,
+                        // ACH_BattleBallPlayer: jogar Battle Banzai
+                        HabboGame.instance?.achievementManager?.progress(
+                            entity.habboSession,
                             "ACH_BattleBallPlayer",
                             1,
                             accumulate = true
                         )
-                    }
 
-                    if (team == winningTeam) {
-                        entity.action(UserAction.WAVE)
+                        if (team == winningTeam) {
+                            entity.action(UserAction.WAVE)
 
-                        // ACH_BattleBallWinner: ganhar pontos vencedores
-                        entity.habboSession.let {
-                            val teamScore = teamScores[winningTeam] ?: 0
-                            HabboServer.habboGame.achievementManager.progress(
-                                it,
+                            // ACH_BattleBallWinner: ganhar pontos vencedores
+                            HabboGame.instance?.achievementManager?.progress(
+                                entity.habboSession,
                                 "ACH_BattleBallWinner",
                                 teamScore,
                                 accumulate = true
                             )
                         }
                     }
-                }
             }
 
             // Tiles vencedores piscam
@@ -171,7 +255,9 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
                 }
 
             if (winningTiles.isNotEmpty()) {
-                room.addTask(BattleBanzaiTilesFlickerTask(winningTiles, winningTeam.color))
+                val flickerTask = BattleBanzaiTilesFlickerTask(winningTiles, winningTeam.color)
+                activeFlickerTask = flickerTask
+                room.addTask(flickerTask)
             }
         }
 
@@ -184,6 +270,21 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
         room.itemManager.wiredHandler.triggerWired(WiredTriggerGameEnds::class, null, EmptyTriggerData)
     }
 
+    override fun unload() {
+        synchronized(stateLock) {
+            running = false
+            paused = false
+            activeFlickerTask?.cancel()
+            activeFlickerTask = null
+            cancelAllPucks()
+            pendingTileUpdates.clear()
+            userTeams.clear()
+            gateAssignments.clear()
+            teamScores.clear()
+            puckLastMoveTime.clear()
+        }
+    }
+
     override fun onUserWalksOn(roomEntity: RoomEntity, roomItem: RoomItem) {
         val roomUser = roomEntity as? RoomUser ?: return
         when (roomItem.furnishing.interactionType) {
@@ -194,8 +295,9 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
             )
 
             InteractionType.BATTLE_BANZAI_TILE -> {
-                // EXPERIMENTO: Agenda para o próximo tick
-                pendingTileUpdates.add(Pair(roomUser, roomItem))
+                if (running) {
+                    pendingTileUpdates.offer(Pair(roomUser, roomItem))
+                }
             }
 
             InteractionType.BATTLE_BANZAI_PUCK -> {
@@ -233,25 +335,18 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
     override fun tick() {
         if (!running) return
 
-        // EXPERIMENTO: Processa tiles do tick anterior
-        if (pendingTileUpdates.isNotEmpty()) {
-            pendingTileUpdates.forEach { (roomUser, tile) ->
-                handleTileWalk(roomUser, tile)
-            }
-            pendingTileUpdates.clear()
+        // Processa tiles agendados do tick anterior
+        while (true) {
+            val (roomUser, tile) = pendingTileUpdates.poll() ?: break
+            handleTileWalk(roomUser, tile)
         }
 
-        // Verifica se todos os tiles foram locked
-        val allTilesLocked = room.itemManager.items.values
+        // Verifica se todos os tiles foram locked (ignora sala sem tiles)
+        val banzaiTiles = room.itemManager.items.values
             .filter { it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE }
-            .all {
-                val state = it.extraData.toIntOrNull() ?: 0
-                state % 3 == 2 // Locked
-            }
 
-        if (allTilesLocked) {
+        if (banzaiTiles.isNotEmpty() && banzaiTiles.all { (it.extraData.toIntOrNull() ?: 0) % 3 == 2 }) {
             stop()
-            return
         }
     }
 
@@ -259,66 +354,74 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
         val roomUser = roomEntity as? RoomUser ?: return
         val userId = roomUser.habboSession.userInformation.id
 
-        val currentTeam = userTeams[userId]
+        val teamToUpdate: GameTeam? = synchronized(stateLock) {
+            val currentTeam = userTeams[userId]
 
-        if (currentTeam == null) {
-            // Verifica limite global se strict mode
-            if (HabboServer.habboConfig.gameConfig.banzai.strict) {
-                val teamCount = userTeams.values.count { it == gameTeam }
-                if (teamCount >= 5) {
-                    // Limite global de 5 jogadores por time atingido
+            if (currentTeam == null) {
+                if (isStrictTeamFull(gameTeam)) {
                     return
                 }
-            }
 
-            // Adiciona ao time e associa ao gate
-            userTeams[userId] = gameTeam
-            TEAM_EFFECTS[gameTeam]?.let { roomUser.effect = RoomUserEffect(it, Integer.MAX_VALUE) }
-            updateGateCounter(gameTeam)
-        } else {
-            // Usuário já tem time - remove do time atual ao passar por qualquer portão
-            userTeams.remove(userId)
-            gateAssignments.remove(userId)
-            roomUser.effect = null
-            updateGateCounter(currentTeam)
+                userTeams[userId] = gameTeam
+                TEAM_EFFECTS[gameTeam]?.let { roomUser.effect = RoomUserEffect(it, Integer.MAX_VALUE) }
+                gameTeam
+            } else {
+                // Usuário já tem time - remove do time atual ao passar por qualquer portão
+                userTeams.remove(userId)
+                gateAssignments.remove(userId)
+                roomUser.effect = null
+                currentTeam
+            }
         }
+
+        teamToUpdate?.let { updateGateCounter(it) }
     }
 
     override fun leaveTeam(gameTeam: GameTeam, roomEntity: RoomEntity) {
         val roomUser = roomEntity as? RoomUser ?: return
         val userId = roomUser.habboSession.userInformation.id
-        val currentTeam = userTeams[userId]
 
-        if (currentTeam != null) {
-            userTeams.remove(userId)
+        val previousTeam = synchronized(stateLock) {
+            val currentTeam = userTeams.remove(userId) ?: return
             gateAssignments.remove(userId)
             roomUser.effect = null
-            updateGateCounter(currentTeam)
+            currentTeam
         }
+
+        updateGateCounter(previousTeam)
     }
 
     private fun handleGateEntry(roomUser: RoomUser, gate: RoomItem) {
         val gameTeam = getTeamColor(gate.furnishing.interactionType) ?: return
         val userId = roomUser.habboSession.userInformation.id
 
-        val currentTeam = userTeams[userId]
+        val teamToUpdate = synchronized(stateLock) {
+            val currentTeam = userTeams[userId]
 
-        if (currentTeam != null) {
-            // Usuário já tem time - remove do time atual ao passar por qualquer portão
-            leaveTeam(currentTeam, roomUser)
-        } else {
-            // Entrando no gate - verifica se ESTE gate específico tem espaço
-            val playersInThisGate = gateAssignments.count { it.value == gate.id }
+            if (currentTeam != null) {
+                userTeams.remove(userId)
+                gateAssignments.remove(userId)
+                roomUser.effect = null
+                currentTeam
+            } else {
+                val playersInThisGate = gateAssignments.values.count { it == gate.id }
+                if (playersInThisGate >= 5 || isStrictTeamFull(gameTeam)) {
+                    return
+                }
 
-            if (playersInThisGate >= 5) {
-                // Este gate está cheio - não adiciona efeito
-                return
+                gateAssignments[userId] = gate.id
+                userTeams[userId] = gameTeam
+                TEAM_EFFECTS[gameTeam]?.let { roomUser.effect = RoomUserEffect(it, Integer.MAX_VALUE) }
+                gameTeam
             }
-
-            gateAssignments[userId] = gate.id
-
-            joinTeam(gameTeam, roomUser)
         }
+
+        updateGateCounter(teamToUpdate)
+    }
+
+    private fun isStrictTeamFull(gameTeam: GameTeam): Boolean {
+        val strict = HabboGame.instance?.config?.gameConfig?.banzai?.strict ?: false
+        return strict && userTeams.values.count { it == gameTeam } >= 5
     }
 
     private fun updateGateCounter(gameTeam: GameTeam) {
@@ -343,11 +446,12 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
         val roomUser = roomEntity as? RoomUser ?: return
         val userId = roomUser.habboSession.userInformation.id
 
-        // Remove do time
-        userTeams.remove(userId)
+        val previousTeam = synchronized(stateLock) {
+            gateAssignments.remove(userId)
+            userTeams.remove(userId)
+        }
 
-        // Libera o gate
-        gateAssignments.remove(userId)
+        previousTeam?.let { updateGateCounter(it) }
     }
 
     override fun getTeamColor(interactionType: InteractionType): GameTeam? {
@@ -404,23 +508,18 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
         val x = tile.position.x
         val y = tile.position.y
 
-        val lockedTilesOfTeam = room.itemManager.items.values
-            .filter {
-                it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE &&
-                        it.extraData.toIntOrNull()
-                            ?.let { state -> state / 3 == gameTeam.color && state % 3 == 2 } == true
+        val tilesByCoord = HashMap<Pair<Int, Int>, RoomItem>()
+        for (item in room.itemManager.items.values) {
+            if (item.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE) {
+                tilesByCoord[item.position.x to item.position.y] = item
             }
-            .toMutableSet()
-
-        if (!lockedTilesOfTeam.contains(tile)) {
-            lockedTilesOfTeam.add(tile)
         }
 
         val filledAreas = listOfNotNull(
-            floodFill(x, y - 1, lockedTilesOfTeam, mutableSetOf(), gameTeam),
-            floodFill(x, y + 1, lockedTilesOfTeam, mutableSetOf(), gameTeam),
-            floodFill(x - 1, y, lockedTilesOfTeam, mutableSetOf(), gameTeam),
-            floodFill(x + 1, y, lockedTilesOfTeam, mutableSetOf(), gameTeam)
+            floodFill(x, y - 1, tilesByCoord, gameTeam),
+            floodFill(x, y + 1, tilesByCoord, gameTeam),
+            floodFill(x - 1, y, tilesByCoord, gameTeam),
+            floodFill(x + 1, y, tilesByCoord, gameTeam)
         )
 
         val largestArea = filledAreas.maxByOrNull { it.size }
@@ -428,102 +527,71 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
         var totalLockedCount = 1 // Conta o tile que foi pisado
 
         if (!largestArea.isNullOrEmpty()) {
-            largestArea.forEach { (tileX, tileY) ->
-                room.itemManager.items.values
-                    .filter {
-                        it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE &&
-                                it.position.x == tileX && it.position.y == tileY &&
-                                it.extraData.toIntOrNull()?.let { state -> state % 3 != 2 } == true
-                    }
-                    .forEach { tileItem ->
-                        tileItem.extraData = ((gameTeam.color * 3) + 2).toString()
-                        tileItem.update(updateDb = false, updateClient = true)
-                        totalLockedCount++
-                    }
+            val lockedState = ((gameTeam.color * 3) + 2).toString()
+            largestArea.forEach { coord ->
+                val tileItem = tilesByCoord[coord] ?: return@forEach
+                val state = tileItem.extraData.toIntOrNull() ?: 0
+                if (state % 3 != 2) {
+                    tileItem.extraData = lockedState
+                    tileItem.update(updateDb = false, updateClient = true)
+                    totalLockedCount++
+                }
             }
         }
 
-        addScore(gameTeam, totalLockedCount - 1) // Score do flood fill apenas
-
-        roomUser.habboSession.let { session ->
-            HabboServer.habboGame.achievementManager.progress(
-                session,
-                "ACH_BattleBallTilesLocked",
-                totalLockedCount,
-                accumulate = true
-            )
+        if (totalLockedCount > 1) {
+            addScore(gameTeam, totalLockedCount - 1) // Score do flood fill apenas
         }
+
+        HabboGame.instance?.achievementManager?.progress(
+            roomUser.habboSession,
+            "ACH_BattleBallTilesLocked",
+            totalLockedCount,
+            accumulate = true
+        )
     }
 
     private fun floodFill(
-        x: Int,
-        y: Int,
-        lockedTiles: Set<RoomItem>,
-        visited: MutableSet<Pair<Int, Int>>,
+        startX: Int,
+        startY: Int,
+        tilesByCoord: Map<Pair<Int, Int>, RoomItem>,
         gameTeam: GameTeam
     ): Set<Pair<Int, Int>>? {
-        if (isOutOfBounds(x, y)) return null
-        if (isForeignLockedTile(x, y, gameTeam)) return null
+        val visited = HashSet<Pair<Int, Int>>()
+        val queue = ArrayDeque<Pair<Int, Int>>()
+        queue.addLast(startX to startY)
 
-        val coord = Pair(x, y)
-        if (hasLockedTileAt(x, y, lockedTiles) || visited.contains(coord)) return visited
+        while (queue.isNotEmpty()) {
+            val coord = queue.removeFirst()
+            if (coord in visited) continue
 
-        // Verifica se o tile atual é do mesmo time e locked - se sim, é uma borda
-        val currentTile = room.itemManager.items.values.find {
-            it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE &&
-                    it.position.x == x && it.position.y == y
-        }
-
-        if (currentTile != null) {
+            val currentTile = tilesByCoord[coord] ?: return null
             val state = currentTile.extraData.toIntOrNull() ?: 0
-            // Se é locked do mesmo time, é uma borda (não adiciona à área)
-            if (state % 3 == 2 && state / 3 == gameTeam.color) {
-                return visited
+
+            if (state % 3 == 2) {
+                // Borda do mesmo time fecha a área; tile locked de time inimigo abre/invalida
+                if (state / 3 == gameTeam.color) continue else return null
             }
+
+            visited.add(coord)
+
+            val (cx, cy) = coord
+            queue.addLast(cx to (cy - 1))
+            queue.addLast(cx to (cy + 1))
+            queue.addLast((cx - 1) to cy)
+            queue.addLast((cx + 1) to cy)
         }
-
-        visited.add(coord)
-
-        val results = listOf(
-            floodFill(x, y - 1, lockedTiles, visited, gameTeam),
-            floodFill(x, y + 1, lockedTiles, visited, gameTeam),
-            floodFill(x - 1, y, lockedTiles, visited, gameTeam),
-            floodFill(x + 1, y, lockedTiles, visited, gameTeam)
-        )
-
-        if (results.any { it == null }) return null
 
         return visited
     }
 
-    private fun isOutOfBounds(x: Int, y: Int): Boolean {
-        return room.itemManager.items.values.none {
-            it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE &&
-                    it.position.x == x && it.position.y == y
-        }
-    }
-
-    private fun isForeignLockedTile(x: Int, y: Int, gameTeam: GameTeam): Boolean {
-        return room.itemManager.items.values.any {
-            it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE &&
-                    it.position.x == x && it.position.y == y &&
-                    it.extraData.toIntOrNull()?.let { state ->
-                        state % 3 == 2 && state / 3 != gameTeam.color
-                    } == true
-        }
-    }
-
-    private fun hasLockedTileAt(x: Int, y: Int, lockedTiles: Set<RoomItem>): Boolean {
-        return lockedTiles.any { it.position.x == x && it.position.y == y }
-    }
-
     override fun addScore(gameTeam: GameTeam, points: Int) {
-        teamScores[gameTeam] = (teamScores[gameTeam] ?: 0) + points
+        val totalScore = teamScores.merge(gameTeam, points, Int::plus) ?: points
         updateScoreboards(gameTeam)
 
         room.itemManager.wiredHandler.triggerWired(
             WiredTriggerScoreAchieved::class, null,
-            GameTriggerData(gameTeam, points)
+            GameTriggerData(gameTeam, totalScore)
         )
     }
 
@@ -546,11 +614,8 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
     }
 
     fun handlePuckKick(kicker: RoomUser, puck: RoomItem, velocity: Int) {
-        // Se o puck já está agendado para parar ou mover, CANCELA AGORA.
-        // Isso impede que o "Update" do final do movimento anterior seja enviado
-        // e atropele o novo movimento que vamos iniciar.
-        puckJobs[puck.id]?.cancel()
-        puckJobs.remove(puck.id)
+        // Invalida qualquer passo agendado anterior deste puck
+        val generation = puckGenerations.computeIfAbsent(puck.id) { AtomicLong(0) }.incrementAndGet()
 
         val userId = kicker.habboSession.userInformation.id
         val team = userTeams[userId]
@@ -562,15 +627,11 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
         if (team != null && running) {
             val newExtraData = team.color.toString()
 
-            // Se a cor mudou, somos obrigados a atualizar.
-            // Se a cor é igual, SÓ atualizamos se o puck estava parado (para garantir sincronia inicial).
-            // Se estava andando (movingPucks continha o ID antes), NÃO mandamos update.
             if (puck.extraData != newExtraData) {
                 puck.extraData = newExtraData
                 puck.update(updateDb = false, updateClient = true)
             }
 
-            // Pinta o tile de onde o puck saiu
             val startTile = room.itemManager.items.values.find {
                 it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE &&
                         it.position.x == puck.position.x && it.position.y == puck.position.y
@@ -578,15 +639,10 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
             startTile?.let { handleTileWalk(kicker, it) }
         }
 
-        // Marca puck como em movimento
         movingPucks.add(puck.id)
-
-        // Atualiza timestamp de movimento (Deixa o puck "Quente")
         puckLastMoveTime[puck.id] = System.currentTimeMillis()
 
-        // Inicia o movimento do puck com a velocidade especificada
-        // Se não tiver time (jogo não rodando), passa null para currentTeam
-        kickPuck(puck, kicker, direction, team, velocity, 0)
+        kickPuck(puck, kicker, direction, team, velocity, 0, generation)
     }
 
     private fun kickPuck(
@@ -595,40 +651,40 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
         direction: Int,
         gameTeam: GameTeam?,
         totalSteps: Int,
-        currentStep: Int
+        currentStep: Int,
+        generation: Long
     ) {
-        // Atualiza o timestamp a cada passo para manter o puck "Quente" durante o trajeto
+        if (puckGenerations[puck.id]?.get() != generation) return
+
         puckLastMoveTime[puck.id] = System.currentTimeMillis()
 
         if (currentStep >= totalSteps) {
-            // Movimento final - reseta a cor para 0 (neutro) e salva no banco
-            puck.extraData = "0"
-            puck.update(updateDb = true, updateClient = true)
-            movingPucks.remove(puck.id)
+            finishPuckMove(puck)
             return
         }
 
-        // Calcula próximo tile baseado na direção
-        val (dx, dy) = Direction.fromCode(direction).getOffset()
-
+        var moveDirection = direction
         val oldPos = puck.position.copy()
-        val nextX = oldPos.x + dx
-        val nextY = oldPos.y + dy
+        var (dx, dy) = Direction.fromCode(moveDirection).getOffset()
+        var nextVector = Vector2(oldPos.x + dx, oldPos.y + dy)
 
-        // Verifica se pode mover
-        val nextVector = Vector2(nextX, nextY)
         if (room.roomGamemap.isBlocked(nextVector, ignoreUsers = true)) {
-            // Não pode mover - tenta direção inversa
-            val inverseDirection = Direction.fromCode(direction).turnAround().code
-            kickPuck(puck, kicker, inverseDirection, gameTeam, totalSteps, currentStep)
-            return
+            moveDirection = Direction.fromCode(direction).turnAround().code
+            val inverseOffset = Direction.fromCode(moveDirection).getOffset()
+            dx = inverseOffset.first
+            dy = inverseOffset.second
+            nextVector = Vector2(oldPos.x + dx, oldPos.y + dy)
+
+            // Encurralado nos dois sentidos: encerra sem recursão infinita
+            if (room.roomGamemap.isBlocked(nextVector, ignoreUsers = true)) {
+                finishPuckMove(puck)
+                return
+            }
         }
 
-        // Incrementa step ANTES de calcular delay
         val nextStep = currentStep + 1
-
-        // Calcula delay baseado no próximo step
-        val delay = if (totalSteps == 1) 500L else 100L + (nextStep * 100L)
+        val delayMs = if (totalSteps == 1) 500L else 100L + (nextStep * 100L)
+        val delayTicks = (delayMs / 50L).toInt().coerceAtLeast(1)
 
         if (room.itemManager.setFloorItem(puck, nextVector, puck.rotation, null)) {
             val batchSlide = ObjectSlide(
@@ -640,27 +696,63 @@ class BattleBanzaiGame(room: Room) : RoomGame(room) {
             room.sendHabboResponse(OutgoingR63A.ROOM_OBJECT_SLIDE, batchSlide)
         }
 
-        // Pinta o tile apenas se o jogo estiver rodando e tiver time
         if (running && gameTeam != null) {
             val tile = room.itemManager.items.values.find {
                 it.furnishing.interactionType == InteractionType.BATTLE_BANZAI_TILE &&
-                        it.position.x == nextX && it.position.y == nextY
+                        it.position.x == nextVector.x && it.position.y == nextVector.y
             }
-            tile?.let {
-                handleTileWalk(kicker, tile)
-            }
+            tile?.let { handleTileWalk(kicker, it) }
         }
 
-        val job = HabboServer.applicationScope.launch {
-            delay(delay.milliseconds)
-            // Se chegamos aqui, o job não foi cancelado, então podemos prosseguir
-            kickPuck(puck, kicker, direction, gameTeam, totalSteps, nextStep)
-        }
-
-        // Registra o job para que handlePuckKick possa cancelá-lo se o usuário chutar de novo antes do delay acabar
-        puckJobs[puck.id] = job
+        // Agenda o próximo passo no loop do próprio quarto (highFrequency = 50ms)
+        room.addTask(
+            BanzaiPuckStepTask(
+                puck = puck,
+                kicker = kicker,
+                direction = moveDirection,
+                gameTeam = gameTeam,
+                totalSteps = totalSteps,
+                nextStep = nextStep,
+                generation = generation,
+                remainingTicks = delayTicks
+            )
+        )
     }
 
+    private fun finishPuckMove(puck: RoomItem) {
+        puck.extraData = "0"
+        puck.update(updateDb = true, updateClient = true)
+        movingPucks.remove(puck.id)
+    }
+
+    private fun cancelAllPucks() {
+        puckGenerations.values.forEach { it.incrementAndGet() }
+        movingPucks.clear()
+    }
+
+    internal inner class BanzaiPuckStepTask(
+        internal val puck: RoomItem,
+        internal val kicker: RoomUser,
+        internal val direction: Int,
+        internal val gameTeam: GameTeam?,
+        internal val totalSteps: Int,
+        internal val nextStep: Int,
+        internal val generation: Long,
+        internal var remainingTicks: Int
+    ) : IRoomTask {
+        override val highFrequency: Boolean = true
+
+        override val survivesHandoff: Boolean get() = true
+
+        override fun executeTask(room: Room) {
+            if (puckGenerations[puck.id]?.get() != generation) return
+            if (--remainingTicks > 0) {
+                room.addTask(this)
+                return
+            }
+            kickPuck(puck, kicker, direction, gameTeam, totalSteps, nextStep, generation)
+        }
+    }
 
     private fun resetTiles() {
         // Reseta todos os tiles para "1" (estado inicial do jogo)

@@ -82,6 +82,15 @@ class CameraManager {
 
     fun getSwfInfo(swfName: String): SwfInfo? = habboCameraRenderer.getSwfInfo(swfName)
 
+    /** Handoff: fotos tiradas e ainda não compradas (o PNG do preview fica em disco, compartilhado pelas duas JVMs). */
+    fun captureHandoff(): List<ovh.rwx.habbo.handoff.CameraPictureSnapshot> = currentPictureForUsers.map { (username, picture) ->
+        ovh.rwx.habbo.handoff.CameraPictureSnapshot(username, picture.first.toString(), picture.second)
+    }
+
+    fun restoreHandoff(pictures: List<ovh.rwx.habbo.handoff.CameraPictureSnapshot>) {
+        pictures.forEach { currentPictureForUsers[it.username] = LocalDateTime.parse(it.takenAt) to it.url }
+    }
+
     /** O `asset_mapping.json` lido uma vez (no [load]); o `avatarimage` do webapp usa os sprites de avatar daqui. */
     val assetMapping: AssetMapping
         get() = habboCameraRenderer.assetMapping

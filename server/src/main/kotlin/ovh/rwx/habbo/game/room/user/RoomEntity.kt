@@ -33,6 +33,10 @@ import ovh.rwx.habbo.pathfinding.core.Path
 import ovh.rwx.habbo.util.Direction
 import ovh.rwx.habbo.util.Vector2
 import ovh.rwx.habbo.util.Vector3
+import ovh.rwx.habbo.handoff.EntityStateSnapshot
+import ovh.rwx.habbo.handoff.StatusSnapshot
+import ovh.rwx.habbo.handoff.Vector3Snapshot
+import java.time.Duration
 import java.time.LocalDateTime
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
@@ -99,6 +103,80 @@ abstract class RoomEntity(
 
     /** Called during processTimers for subclass-specific timer logic. */
     protected open fun processEntityTimers() {}
+
+    // --- Handoff (seamless deploy) ---
+
+    /** Estado interno para a instância nova; chamado com o loop da sala parado. */
+    internal open fun captureHandoffState(): EntityStateSnapshot {
+        val now = LocalDateTime.now()
+        return EntityStateSnapshot(
+            statuses = statusMap.map { (key, value) ->
+                StatusSnapshot(
+                    key,
+                    value.second,
+                    value.first?.let { Duration.between(now, it).toMillis().coerceAtLeast(0) } ?: -1
+                )
+            },
+            effectId = effect?.effectId ?: 0,
+            effectDuration = effect?.duration ?: 0,
+            frozen = frozen,
+            walkingBlocked = walkingBlocked,
+            ignoreBlocking = ignoreBlocking,
+            overrideBlocking = overrideBlocking,
+            rollerId = rollerId,
+            blockedTicks = blockedTicks,
+            pendingTeleport = pendingTeleport?.let { Vector3Snapshot(it.x, it.y, it.z) },
+            pendingTeleportRotation = pendingTeleportRotation,
+            objectiveX = objectiveVector2?.x,
+            objectiveY = objectiveVector2?.y,
+            objectiveRotation = objectiveRotation,
+            objectiveItemId = objectiveItem?.id,
+        )
+    }
+
+    /**
+     * Reaplica o estado sem broadcast (o cliente já mostra tudo isso). A caminhada em curso NÃO é retomada aqui: quem
+     * restaura chama [resumeHandoffWalk] depois de pôr a entidade no gamemap.
+     */
+    internal open fun restoreHandoffState(state: EntityStateSnapshot) {
+        val now = LocalDateTime.now()
+        suppressBroadcast = true
+        try {
+            statusMap.clear()
+            state.statuses.forEach {
+                if (it.key == "mv") return@forEach
+                val expiry = if (it.remainingMs >= 0) now.plusNanos(TimeUnit.MILLISECONDS.toNanos(it.remainingMs)) else null
+                statusMap[it.key] = Pair(expiry, it.value)
+            }
+            effect = if (state.effectId > 0) RoomUserEffect(state.effectId, state.effectDuration) else null
+            frozen = state.frozen
+            walkingBlocked = state.walkingBlocked
+            ignoreBlocking = state.ignoreBlocking
+            overrideBlocking = state.overrideBlocking
+            rollerId = state.rollerId
+            blockedTicks = state.blockedTicks
+            pendingTeleport = state.pendingTeleport?.let { Vector3(it.x, it.y, it.z) }
+            pendingTeleportRotation = state.pendingTeleportRotation
+            pendingJoin = false
+        } finally {
+            suppressBroadcast = false
+        }
+        if (state.statuses.any { it.key == "mv" }) updateNeeded = true
+    }
+
+    /** Retoma a caminhada interrompida pelo handoff (recalcula o caminho a partir da posição atual). */
+    internal fun resumeHandoffWalk(state: EntityStateSnapshot) {
+        val x = state.objectiveX ?: return
+        val y = state.objectiveY ?: return
+        val actingItem = state.objectiveItemId?.let { room.itemManager.items[it] }
+        moveTo(
+            Vector2(x, y),
+            state.objectiveRotation,
+            rollerId = state.rollerId,
+            ignoreBlocking = state.ignoreBlocking,
+            actingItem = actingItem
+        )
+    }
 
     fun addStatus(key: String, value: String = "", milliseconds: Int = -1) {
         val hasStatus = statusMap.containsKey(key)

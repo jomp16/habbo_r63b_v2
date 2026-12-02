@@ -36,10 +36,12 @@ class RoomTaskManager {
         }
     }
 
-    fun registerRestoredRoom(room: Room, tickCounter: Int, rollerCounter: Int, roomTimer: Int) {
+    /** Handoff: carrega a sala com o estado em memória da instância anterior; o loop só volta no [Room.finishHandoffRestore]. */
+    fun registerRestoredRoom(room: Room, snapshot: ovh.rwx.habbo.handoff.RoomSnapshot): Boolean {
         synchronized(room) {
-            if (!rooms.add(room)) return
-            room.startLoopForHandoff(tickCounter, rollerCounter, roomTimer)
+            if (!rooms.add(room)) return false
+            room.prepareFromHandoff(snapshot)
+            return true
         }
     }
 

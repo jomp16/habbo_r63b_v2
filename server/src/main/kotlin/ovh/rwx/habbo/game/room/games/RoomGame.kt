@@ -23,18 +23,54 @@ import ovh.rwx.habbo.game.item.InteractionType
 import ovh.rwx.habbo.game.item.room.RoomItem
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.user.RoomEntity
+import ovh.rwx.habbo.handoff.RoomGameSnapshot
+import com.fasterxml.jackson.databind.JsonNode
+
+import java.util.concurrent.ConcurrentHashMap
 
 abstract class RoomGame(val room: Room) {
+    @Volatile
     var running: Boolean = false
         protected set
+
+    @Volatile
+    var paused: Boolean = false
+        protected set
+
     var configuredTime = 30
         protected set
 
-    val teamScores = mutableMapOf<GameTeam, Int>()
+    val teamScores = ConcurrentHashMap<GameTeam, Int>()
 
     open fun load() {}
 
     open fun unload() {}
+
+    /** Handoff: estado específico do jogo (times, gates, pucks...) além do que a base já leva. */
+    protected open fun captureHandoffData(): JsonNode? = null
+
+    /** Chamado com as entidades e os mobis já restaurados. */
+    protected open fun restoreHandoffData(data: JsonNode) {}
+
+    fun captureHandoff(type: String) = RoomGameSnapshot(
+        type = type,
+        running = running,
+        paused = paused,
+        configuredTime = configuredTime,
+        teamScores = teamScores.mapKeys { it.key.name },
+        data = captureHandoffData(),
+    )
+
+    fun restoreHandoff(snapshot: RoomGameSnapshot) {
+        running = snapshot.running
+        paused = snapshot.paused
+        configuredTime = snapshot.configuredTime
+        teamScores.clear()
+        snapshot.teamScores.forEach { (team, score) ->
+            runCatching { GameTeam.valueOf(team) }.getOrNull()?.let { teamScores[it] = score }
+        }
+        snapshot.data?.let { restoreHandoffData(it) }
+    }
 
     abstract fun start()
 

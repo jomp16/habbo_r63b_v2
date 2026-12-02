@@ -25,6 +25,7 @@ import ovh.rwx.habbo.database.item.ItemDao
 import ovh.rwx.habbo.game.item.user.UserItem
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.user.RoomUser
+import ovh.rwx.habbo.handoff.TradeSnapshot
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
@@ -529,6 +530,47 @@ class Trade(
      * Manipula desconexão de um usuário.
      * Cancela a troca e destrava itens.
      */
+    // --- Handoff (seamless deploy) ---
+
+    internal fun captureHandoff(): TradeSnapshot = tradeLock.withLock {
+        TradeSnapshot(
+            user1VirtualId = user1VirtualId,
+            user2VirtualId = user2VirtualId,
+            state = state.name,
+            user1Items = user1Items.keys.toList(),
+            user2Items = user2Items.keys.toList(),
+            user1Accepted = user1Accepted,
+            user2Accepted = user2Accepted,
+            user1Confirmed = user1Confirmed,
+            user2Confirmed = user2Confirmed,
+        )
+    }
+
+    /**
+     * Recria a troca a partir do inventário (já carregado) de cada lado. Um item que não está mais no inventário
+     * fica de fora: o cliente o mostraria, então a lista é reenviada só nesse caso.
+     */
+    internal fun restoreHandoff(snapshot: TradeSnapshot) = tradeLock.withLock {
+        state = runCatching { TradeState.valueOf(snapshot.state) }.getOrDefault(TradeState.OPEN)
+        val inventory1 = user1.habboSession.habboInventory.items
+        val inventory2 = user2.habboSession.habboInventory.items
+        snapshot.user1Items.forEach { id -> inventory1[id]?.let { user1Items[id] = TradeItem(it, locked = true) } }
+        snapshot.user2Items.forEach { id -> inventory2[id]?.let { user2Items[id] = TradeItem(it, locked = true) } }
+        user1Accepted = snapshot.user1Accepted
+        user2Accepted = snapshot.user2Accepted
+        user1Confirmed = snapshot.user1Confirmed
+        user2Confirmed = snapshot.user2Confirmed
+
+        if (user1Items.size != snapshot.user1Items.size || user2Items.size != snapshot.user2Items.size) {
+            user1Accepted = false
+            user2Accepted = false
+            user1Confirmed = false
+            user2Confirmed = false
+            if (state == TradeState.ACCEPTED || state == TradeState.CONFIRMING) state = TradeState.OPEN
+            sendItemListToBoth()
+        }
+    }
+
     fun onUserDisconnect() = tradeLock.withLock {
         cancelTrade()
     }

@@ -108,4 +108,93 @@ class HandoffSnapshotSerializationTest {
         assertEquals(1, restored.rooms[0].pets.size)
         assertEquals(8, restored.rooms[0].pets[0].virtualId)
     }
+
+    private data class SampleComponentState(val running: Boolean, val ticks: Int, val ids: List<Int>)
+
+    @Test
+    fun `v2 room state round trips through the handoff mapper`() {
+        val payload = HandoffPayload(
+            schemaVersion = 2,
+            listenerTypes = listOf("habbo-tcp"),
+            sessions = emptyList(),
+            rooms = listOf(
+                RoomSnapshot(
+                    roomId = 14,
+                    tickCounter = 6,
+                    rollerCounter = 2,
+                    roomTimer = 120,
+                    pets = emptyList(),
+                    items = listOf(
+                        ItemStateSnapshot(
+                            id = 99, x = 1, y = 2, z = 0.5, rotation = 2, wallPosition = "", extraData = "-1",
+                            ticks = 40, currentTick = 3, interactingUsers = mapOf(1 to 7),
+                            interactorState = HandoffCodec.encode(SampleComponentState(true, 12, listOf(1, 2))),
+                            wiredState = HandoffCodec.encode(true),
+                        )
+                    ),
+                    trades = listOf(
+                        TradeSnapshot(7, 8, "CONFIRMING", listOf(1), listOf(2, 3), true, true, true, false)
+                    ),
+                    games = listOf(RoomGameSnapshot("BATTLE_BANZAI", true, false, 60, mapOf("RED" to 10))),
+                    tasks = listOf(TaskSnapshot("wired_delay", HandoffCodec.encode(mapOf("counter" to 3)))),
+                    variables = WiredVariablesSnapshot(
+                        users = listOf(
+                            VariableValueSnapshot(
+                                "v1", HandoffCodec.typed(5_000_000_000L), "2026-12-01T10:00", "2026-12-01T10:05",
+                                4, "USER"
+                            )
+                        )
+                    ),
+                )
+            ),
+            global = GlobalSnapshot(snowWarLobbies = emptyList(), snowWarNextLobbyId = 9),
+        )
+
+        val restored: HandoffPayload = HandoffCodec.mapper.readValue(HandoffCodec.mapper.writeValueAsString(payload))
+        val room = restored.rooms.single()
+        val item = room.items.single()
+
+        assertEquals(mapOf(1 to 7), item.interactingUsers)
+        assertEquals(SampleComponentState(true, 12, listOf(1, 2)), HandoffCodec.decode<SampleComponentState>(item.interactorState!!))
+        assertEquals(true, item.wiredState!!.asBoolean())
+        assertEquals(listOf(2, 3), room.trades.single().user2Items)
+        assertEquals(10, room.games.single().teamScores["RED"])
+        assertEquals(3, room.tasks.single().data["counter"].asInt())
+        // Long continua Long (o JSON puro devolveria Int ou Long conforme o valor)
+        assertEquals(5_000_000_000L, HandoffCodec.untyped(room.variables!!.users.single().value))
+        assertEquals(9, restored.global?.snowWarNextLobbyId)
+    }
+
+    @Test
+    fun `typed values keep the exact numeric type`() {
+        listOf<Any>(1, 2L, 3.5, true, "x").forEach { value ->
+            val restored = HandoffCodec.untyped(HandoffCodec.typed(value))
+            assertEquals(value, restored)
+            assertEquals(value.javaClass, restored.javaClass)
+        }
+    }
+
+    @Test
+    fun `payload from an older instance (v1) still parses with empty defaults`() {
+        val v1 = """
+            {"schemaVersion":1,"listenerTypes":["habbo-tcp"],"sessions":[],
+             "rooms":[{"roomId":3,"tickCounter":1,"rollerCounter":0,"roomTimer":9,
+                       "pets":[{"petId":1,"virtualId":2,"x":0,"y":0,"z":0.0,"headRotation":0,"bodyRotation":0}]}]}
+        """.trimIndent()
+
+        val restored: HandoffPayload = HandoffCodec.mapper.readValue(v1)
+
+        assertEquals(null, restored.global)
+        assertEquals(emptyList<ItemStateSnapshot>(), restored.rooms.single().items)
+        assertEquals(null, restored.rooms.single().pets.single().state)
+    }
+
+    @Test
+    fun `unknown fields from a newer instance are ignored (rollback)`() {
+        val newer = """{"schemaVersion":9,"listenerTypes":[],"sessions":[],"rooms":[],"somethingNew":{"a":1}}"""
+
+        val restored: HandoffPayload = HandoffCodec.mapper.readValue(newer)
+
+        assertEquals(9, restored.schemaVersion)
+    }
 }

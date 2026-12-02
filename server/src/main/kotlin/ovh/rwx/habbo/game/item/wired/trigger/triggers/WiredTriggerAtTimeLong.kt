@@ -71,6 +71,13 @@ class WiredTriggerAtTimeLong(room: Room, roomItem: RoomItem) : WiredTrigger<Empt
         hasTriggered = false
     }
 
+    // sem isto o roomTimer restaurado (>= alvo) com hasTriggered = false disparava de novo a cada deploy
+    override fun captureHandoffState() = ovh.rwx.habbo.handoff.HandoffCodec.encode(hasTriggered)
+
+    override fun restoreHandoffState(state: com.fasterxml.jackson.databind.JsonNode) {
+        hasTriggered = state.asBoolean()
+    }
+
     companion object : WiredDefaultDataFactory {
         @Suppress("unused")
         override fun getDefaultWiredData(): WiredData {

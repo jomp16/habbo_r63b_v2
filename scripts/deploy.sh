@@ -78,6 +78,7 @@ RESTART_ONLY=0
 CHECK_STATUS=0
 TAIL_LOGS=0
 TAIL_LINES=50
+GAME_WAIT_SECONDS="${GAME_WAIT_SECONDS:-300}"
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -87,6 +88,7 @@ while [[ $# -gt 0 ]]; do
     --no-seamless|--hard-restart) SEAMLESS=0; shift ;;
     --restart-only) RESTART_ONLY=1; shift ;;
     --status)       CHECK_STATUS=1; shift ;;
+    --game-wait=*)  GAME_WAIT_SECONDS="${1#*=}"; shift ;;
     --tail=*|--lines=*)
       TAIL_LOGS=1
       TAIL_LINES="${1#*=}"
@@ -109,6 +111,7 @@ Opções:
   --sync-camera    Sincroniza camera_data/ (assets do renderizador) para o HDD remoto
   --seamless       (padrão) Usa reload via socket de handoff se o serviço estiver ativo
   --no-seamless    Força restart completo em vez de reload seamless
+  --game-wait=N    Segundos esperando partidas de SnowWar acabarem antes do reload (default 300, env GAME_WAIT_SECONDS)
   --restart-only   Apenas reinicia o serviço habbo remoto
   --status         Mostra status e logs recentes do emulador no servidor
   --tail [N]       Acompanha os logs em tempo real (journalctl -f, default: 50 linhas)
@@ -152,11 +155,31 @@ fi
 
 reload_or_restart_remote() {
   if [[ $SEAMLESS -eq 1 ]]; then
-    ssh "$SSH_TARGET" bash -s -- "$REMOTE_HANDOFF_SOCK" "$SERVICE_NAME" <<'EOF'
+    ssh "$SSH_TARGET" bash -s -- "$REMOTE_HANDOFF_SOCK" "$SERVICE_NAME" "$GAME_WAIT_SECONDS" <<'EOF'
 set -euo pipefail
 handoff_sock="$1"
 service_name="$2"
+game_wait="$3"
 if [[ -S "$handoff_sock" ]] && systemctl is-active --quiet "$service_name"; then
+  # Partidas de SnowWar não migram no handoff: o emulador segura partidas novas enquanto o .prepare existir e cria o
+  # .ready quando nenhuma arena está rodando. Lobbies e filas migram normalmente.
+  prepare="$handoff_sock.prepare"
+  ready="$handoff_sock.ready"
+  rm -f "$ready"
+  touch "$prepare"
+  chmod 644 "$prepare"
+  trap 'rm -f "$prepare" "$ready"' EXIT
+  echo "    • Aguardando partidas de SnowWar terminarem (até ${game_wait}s)..."
+  waited=0
+  while [[ ! -e "$ready" ]] && (( waited < game_wait )); do
+    sleep 1
+    waited=$((waited + 1))
+  done
+  if [[ -e "$ready" ]]; then
+    echo "    • Nenhuma partida em andamento (${waited}s)."
+  else
+    echo "    • AVISO: ainda há partida de SnowWar após ${game_wait}s; ela será perdida no handoff." >&2
+  fi
   echo "    • Socket de handoff ativo; executando systemctl reload $service_name..."
   systemctl reload "$service_name"
 else

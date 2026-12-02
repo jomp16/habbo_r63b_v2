@@ -37,6 +37,8 @@ import ovh.rwx.habbo.game.item.wired.trigger.triggers.WiredTriggerWalksOnFurni
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.user.RoomBot
 import ovh.rwx.habbo.game.room.user.RoomEntity
+import ovh.rwx.habbo.handoff.ItemStateSnapshot
+import com.fasterxml.jackson.databind.JsonNode
 import ovh.rwx.habbo.util.Direction
 import ovh.rwx.habbo.util.Vector2
 import ovh.rwx.habbo.util.Vector3
@@ -218,6 +220,39 @@ data class RoomItem(
 
             else -> {}
         }
+    }
+
+    // --- Handoff (seamless deploy) ---
+
+    internal fun captureHandoff(interactorState: JsonNode?, wiredState: JsonNode?) = ItemStateSnapshot(
+        id = id,
+        x = position.x,
+        y = position.y,
+        z = position.z,
+        rotation = rotation,
+        wallPosition = wallPosition,
+        extraData = extraData,
+        ticks = ticks,
+        currentTick = currentTick,
+        interactingUsers = interactingUsers.mapValues { it.value.virtualID },
+        interactorState = interactorState,
+        wiredState = wiredState,
+    )
+
+    /** Posição e extradata em memória (antes de montar o gamemap, que depende de ambos). */
+    internal fun applyHandoffPlacement(state: ItemStateSnapshot) {
+        position = Vector3(state.x, state.y, state.z)
+        rotation = state.rotation
+        wallPosition = state.wallPosition
+        extraData = state.extraData
+    }
+
+    /** Ticks pendentes e entidades interagindo (essas precisam já estar na sala). */
+    internal fun applyHandoffRuntime(state: ItemStateSnapshot, entities: Map<Int, RoomEntity>) {
+        ticks = state.ticks
+        currentTick = state.currentTick
+        interactingUsers.clear()
+        state.interactingUsers.forEach { (slot, virtualId) -> entities[virtualId]?.let { interactingUsers[slot] = it } }
     }
 
     fun requestTicks(ticks1: Int) {

@@ -28,6 +28,8 @@ import ovh.rwx.habbo.game.item.wired.trigger.triggers.WiredTriggerClockCounter
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.games.RoomGameClockAdjustMode
 import ovh.rwx.habbo.game.room.user.RoomEntity
+import ovh.rwx.habbo.handoff.HandoffCodec
+import com.fasterxml.jackson.databind.JsonNode
 import java.util.concurrent.ConcurrentHashMap
 
 class TimerItemInteractor : ItemInteractor() {
@@ -58,6 +60,32 @@ class TimerItemInteractor : ItemInteractor() {
         }
     }
 
+    internal data class TimerHandoff(
+        val running: Boolean,
+        val timeHalfSeconds: Int,
+        val tickCounter: Int,
+        val configuredHalfSeconds: Int,
+    )
+
+    override fun captureHandoffState(roomItem: RoomItem): JsonNode? {
+        val state = itemStates[roomItem.id] ?: return null
+        return synchronized(state) {
+            HandoffCodec.encode(
+                TimerHandoff(state.running, state.timeHalfSeconds, state.tickCounter, state.configuredHalfSeconds)
+            )
+        }
+    }
+
+    override fun restoreHandoffState(room: Room, roomItem: RoomItem, state: JsonNode) {
+        val snapshot = HandoffCodec.decode<TimerHandoff>(state)
+        itemStates[roomItem.id] = TimerState().apply {
+            running = snapshot.running
+            timeHalfSeconds = snapshot.timeHalfSeconds
+            tickCounter = snapshot.tickCounter
+            configuredHalfSeconds = snapshot.configuredHalfSeconds
+        }
+    }
+
     override fun onRemove(room: Room, roomEntity: RoomEntity?, roomItem: RoomItem) {
         // ESSENCIAL: Previne fugas de memória (memory leaks) limpando o estado quando o item é recolhido
         itemStates.remove(roomItem.id)
@@ -71,43 +99,56 @@ class TimerItemInteractor : ItemInteractor() {
 
         when (request) {
             1 -> { // Play / Pause
-                state.running = !state.running
-                if (state.running) {
-                    var currentSecs = roomItem.extraData.toIntOrNull() ?: 0
+                val game = room.gameManager.getGameForItem(roomItem)
+                var started = false
+                var shouldResume = false
 
-                    if (!isCountingUp && currentSecs <= 0) {
-                        currentSecs = state.configuredHalfSeconds / 2
-                        roomItem.extraData = currentSecs.toString()
-                        roomItem.update(updateDb = false, updateClient = true)
+                synchronized(state) {
+                    state.running = !state.running
+                    if (state.running) {
+                        var currentSecs = roomItem.extraData.toIntOrNull() ?: 0
+                        shouldResume = game?.paused == true && currentSecs > 0
+
+                        if (!isCountingUp && currentSecs <= 0) {
+                            currentSecs = state.configuredHalfSeconds / 2
+                            roomItem.extraData = currentSecs.toString()
+                            roomItem.update(updateDb = false, updateClient = true)
+                        }
+
+                        state.timeHalfSeconds = currentSecs * 2
+                        state.tickCounter = 0
+
+                        roomItem.requestTicks(1)
+                        started = true
                     }
+                }
 
-                    state.timeHalfSeconds = currentSecs * 2
-                    state.tickCounter = 0
-
-                    roomItem.requestTicks(1)
-                    room.gameManager.getGameForItem(roomItem)?.start()
+                if (started) {
+                    if (shouldResume) game?.resume() else game?.start()
                 } else {
-                    room.gameManager.getGameForItem(roomItem)?.pause()
+                    game?.pause()
                 }
             }
 
             2 -> { // Botão SET (Salva a configuração)
-                if (!state.running) {
-                    var currentSeconds = roomItem.extraData.toIntOrNull() ?: 0
+                synchronized(state) {
+                    if (!state.running) {
+                        var currentSeconds = roomItem.extraData.toIntOrNull() ?: 0
 
-                    if (isCountingUp) {
-                        currentSeconds = 0
-                    } else {
-                        currentSeconds = ((currentSeconds / 30) * 30) + 30
-                        if (currentSeconds > 300) currentSeconds = 30
+                        if (isCountingUp) {
+                            currentSeconds = 0
+                        } else {
+                            currentSeconds = ((currentSeconds / 30) * 30) + 30
+                            if (currentSeconds > 300) currentSeconds = 30
+                        }
+
+                        // SALVA NA MEMÓRIA do Interactor
+                        state.configuredHalfSeconds = currentSeconds * 2
+
+                        state.timeHalfSeconds = state.configuredHalfSeconds
+                        roomItem.extraData = currentSeconds.toString()
+                        roomItem.update(updateDb = true, updateClient = true)
                     }
-
-                    // SALVA NA MEMÓRIA do Interactor
-                    state.configuredHalfSeconds = currentSeconds * 2
-
-                    state.timeHalfSeconds = state.configuredHalfSeconds
-                    roomItem.extraData = currentSeconds.toString()
-                    roomItem.update(updateDb = true, updateClient = true)
                 }
             }
         }
@@ -115,39 +156,62 @@ class TimerItemInteractor : ItemInteractor() {
 
     override fun processTick(room: Room, roomItem: RoomItem) {
         val state = itemStates[roomItem.id] ?: return
-        if (!state.running) return
-
         val isCountingUp = roomItem.furnishing.interactionType == InteractionType.UP_COUNTER
 
-        // Cada ciclo de 500ms equivale a 1 unidade de timeHalfSeconds
-        if (isCountingUp) {
-            state.timeHalfSeconds++
-        } else {
-            state.timeHalfSeconds--
+        val currentHalfSeconds: Int
+        var finished = false
+
+        synchronized(state) {
+            if (!state.running) return
+
+            // Cada ciclo de 500ms equivale a 1 unidade de timeHalfSeconds
+            if (isCountingUp) {
+                state.timeHalfSeconds++
+            } else {
+                state.timeHalfSeconds--
+            }
+            currentHalfSeconds = state.timeHalfSeconds
+
+            if (currentHalfSeconds % 2 == 0) {
+                val secondsToDisplay = currentHalfSeconds / 2
+                roomItem.extraData = secondsToDisplay.toString()
+                roomItem.update(updateDb = false, updateClient = true)
+
+                if (!isCountingUp && secondsToDisplay <= 0) {
+                    state.running = false
+                    finished = true
+                }
+            }
         }
 
         // 1. Notifica Wireds (essencial para gatilhos de tempo)
         room.itemManager.wiredHandler.triggerWired(
             WiredTriggerClockCounter::class,
             null,
-            TimerTriggerData(roomItem.id, state.timeHalfSeconds)
+            TimerTriggerData(roomItem.id, currentHalfSeconds)
         )
 
-        // 2. Atualiza o visual a cada 1 segundo real (a cada 2 chamadas de 500ms)
-        if (state.timeHalfSeconds % 2 == 0) {
-            val secondsToDisplay = state.timeHalfSeconds / 2
-            roomItem.extraData = secondsToDisplay.toString()
-            roomItem.update(updateDb = false, updateClient = true)
-
-            if (!isCountingUp && secondsToDisplay <= 0) {
-                state.running = false
-                room.gameManager.getGameForItem(roomItem)?.stop()
-                return
-            }
+        if (finished) {
+            room.gameManager.getGameForItem(roomItem)?.stop()
+            return
         }
 
         // Mantém o item "acordado" para o próximo Major Tick
         roomItem.requestTicks(1)
+    }
+
+    fun stopTimer(roomItem: RoomItem) {
+        val state = itemStates[roomItem.id] ?: return
+        val wasRunning = synchronized(state) {
+            if (!state.running) return@synchronized false
+            state.running = false
+            state.timeHalfSeconds = 0
+            true
+        }
+        if (wasRunning) {
+            roomItem.extraData = "0"
+            roomItem.update(updateDb = false, updateClient = true)
+        }
     }
 
     // Método exposto para receber comandos do WiredEffectControlClock
@@ -157,37 +221,54 @@ class TimerItemInteractor : ItemInteractor() {
 
         when (action) {
             WiredEffectControlClock.Action.START -> {
-                if (!state.running) {
-                    state.running = true
-                    roomItem.requestTicks(1)
-                    game?.start()
+                var started = false
+                var shouldResume = false
+                synchronized(state) {
+                    if (!state.running) {
+                        shouldResume = game?.paused == true && state.timeHalfSeconds > 0
+                        state.running = true
+                        roomItem.requestTicks(1)
+                        started = true
+                    }
+                }
+                if (started) {
+                    if (shouldResume) game?.resume() else game?.start()
                 }
             }
 
             WiredEffectControlClock.Action.PAUSE -> {
-                if (state.running) {
+                val pausedNow = synchronized(state) {
+                    if (!state.running) return@synchronized false
                     state.running = false
+                    true
+                }
+                if (pausedNow) {
                     game?.pause()
                 }
             }
 
             WiredEffectControlClock.Action.STOP -> {
-                state.running = false
-                state.timeHalfSeconds = 0
-                roomItem.extraData = "0"
-                roomItem.update(updateDb = false, updateClient = true)
+                synchronized(state) {
+                    state.running = false
+                    state.timeHalfSeconds = 0
+                    roomItem.extraData = "0"
+                    roomItem.update(updateDb = false, updateClient = true)
+                }
                 game?.stop()
             }
 
             WiredEffectControlClock.Action.RESET -> {
-                val resetSeconds = game?.configuredTime ?: 0
-                state.timeHalfSeconds = resetSeconds * 2
-                roomItem.extraData = resetSeconds.toString()
-                roomItem.update(updateDb = false, updateClient = true)
+                synchronized(state) {
+                    val resetSeconds = game?.configuredTime ?: 0
+                    state.timeHalfSeconds = resetSeconds * 2
+                    roomItem.extraData = resetSeconds.toString()
+                    roomItem.update(updateDb = false, updateClient = true)
+                }
             }
 
             WiredEffectControlClock.Action.RESTART -> {
-                if (!state.running) {
+                val restarted = synchronized(state) {
+                    if (state.running) return@synchronized false
                     val resetSeconds = game?.configuredTime ?: 0
                     state.timeHalfSeconds = resetSeconds * 2
                     roomItem.extraData = resetSeconds.toString()
@@ -195,6 +276,9 @@ class TimerItemInteractor : ItemInteractor() {
 
                     state.running = true
                     roomItem.requestTicks(1)
+                    true
+                }
+                if (restarted) {
                     game?.start()
                 }
             }
@@ -204,26 +288,30 @@ class TimerItemInteractor : ItemInteractor() {
     fun adjustClock(roomItem: RoomItem, durationHalfSeconds: Int, mode: RoomGameClockAdjustMode) {
         val state = getState(roomItem)
 
-        // 1. Calcula o novo tempo baseado no modo (Increase/Decrease/Set)
-        val newHalfSeconds = when (mode) {
-            RoomGameClockAdjustMode.INCREASE -> state.timeHalfSeconds + durationHalfSeconds
-            RoomGameClockAdjustMode.DECREASE -> (state.timeHalfSeconds - durationHalfSeconds).coerceAtLeast(0)
-            RoomGameClockAdjustMode.SET -> durationHalfSeconds
+        val shouldStop = synchronized(state) {
+            val newHalfSeconds = when (mode) {
+                RoomGameClockAdjustMode.INCREASE -> state.timeHalfSeconds + durationHalfSeconds
+                RoomGameClockAdjustMode.DECREASE -> (state.timeHalfSeconds - durationHalfSeconds).coerceAtLeast(0)
+                RoomGameClockAdjustMode.SET -> durationHalfSeconds
+            }
+
+            state.timeHalfSeconds = newHalfSeconds
+
+            val secondsToDisplay = state.timeHalfSeconds / 2
+            roomItem.extraData = secondsToDisplay.toString()
+
+            // Se o jogo não estiver rodando, salvamos como o novo "tempo padrão" do mobi
+            roomItem.update(updateDb = !state.running, updateClient = true)
+
+            if (state.running && state.timeHalfSeconds <= 0) {
+                state.running = false
+                true
+            } else {
+                false
+            }
         }
 
-        // 2. Aplica a mudança no estado interno do Interactor
-        state.timeHalfSeconds = newHalfSeconds
-
-        // 3. Atualiza o visual (extraData) para o cliente
-        val secondsToDisplay = state.timeHalfSeconds / 2
-        roomItem.extraData = secondsToDisplay.toString()
-
-        // Se o jogo não estiver rodando, salvamos como o novo "tempo padrão" do mobi
-        roomItem.update(updateDb = !state.running, updateClient = true)
-
-        // 4. Se o tempo zerou enquanto o relógio estava rodando, encerra o jogo associado
-        if (state.running && state.timeHalfSeconds <= 0) {
-            state.running = false
+        if (shouldStop) {
             roomItem.room.gameManager.getGameForItem(roomItem)?.stop()
         }
     }

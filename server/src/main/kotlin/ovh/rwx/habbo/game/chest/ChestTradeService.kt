@@ -54,6 +54,17 @@ class ChestTradeService(private val chestManager: ChestManager) {
     fun getDepositTarget(habboSession: HabboSession): Int =
         trades[habboSession.userInformation.id]?.chestItemId ?: 0
 
+    /** Handoff: depósitos em baú abertos (a sub-página wired_trading continua aberta no cliente). */
+    fun captureHandoff(): List<ovh.rwx.habbo.handoff.ChestTradeSnapshot> = trades.map { (userId, trade) ->
+        ovh.rwx.habbo.handoff.ChestTradeSnapshot(userId, trade.chestItemId, trade.isDonation, trade.selectedItemIds.toList())
+    }
+
+    fun restoreHandoff(snapshots: List<ovh.rwx.habbo.handoff.ChestTradeSnapshot>) {
+        snapshots.forEach {
+            trades[it.userId] = ChestTradeSession(it.chestItemId, it.isDonation, it.selectedItemIds.toMutableSet())
+        }
+    }
+
     /**
      * "Iniciar depósito" (client envia CHEST_START_ADDING).
      * Abre a transação Wired Trade: responde WIRED_TRADE_INITIATE, que faz o client

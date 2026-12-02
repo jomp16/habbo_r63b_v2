@@ -30,13 +30,18 @@ import ovh.rwx.habbo.game.room.user.RoomUser
 import java.util.concurrent.atomic.AtomicInteger
 
 class BanzaiTeleportTask(
-    private val roomUser: RoomUser,
-    private val sourceItem: RoomItem,
-    private val targetItem: RoomItem
+    internal val roomUser: RoomUser,
+    internal val sourceItem: RoomItem,
+    internal val targetItem: RoomItem
 ) : IRoomTask {
-    private val counter = AtomicInteger(0)
+    internal val counter = AtomicInteger(0)
+
+    override val survivesHandoff: Boolean get() = true
 
     override fun executeTask(room: Room) {
+        if (!room.userManager.entities.containsKey(roomUser.virtualID)) return
+        if (!room.itemManager.items.containsKey(targetItem.id)) return
+
         val currentTick = counter.incrementAndGet()
 
         when (currentTick) {
@@ -69,7 +74,7 @@ class BanzaiTeleportTask(
                 if (targetItem.furnishing.interactionType != InteractionType.BATTLE_BANZAI_TELEPORT) {
                     room.itemManager.wiredHandler.triggerWired(
                         WiredTriggerWalksOnFurni::class, roomUser,
-                        FurniTriggerData(sourceItem)
+                        FurniTriggerData(targetItem)
                     )
                 }
 
