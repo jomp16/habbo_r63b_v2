@@ -37,6 +37,11 @@ class RoomWallItemRemoveResponse {
             if (isVersionAtLeast(2011, 10, 20)) {
                 writeInt(roomItem.userId)
             }
+            // A partir de 12/10/2026 (WIN63-202610121310), byInvisibleFurniManager foi introduzido no 3º campo.
+            if (isVersionAtLeast(2026, 10, 12)) {
+                // TODO: suportar byInvisibleFurniManager (snapshot do client ao ocultar mobis) se implementar Invisible Furni Manager
+                writeBoolean(false)
+            }
         }
     }
 }

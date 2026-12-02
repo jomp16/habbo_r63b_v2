@@ -33,11 +33,15 @@ import ovh.rwx.habbo.game.item.room.RoomItem
  * @param roomItem Item removido.
  * @param expired Indica se o item expirou (ex: aluguel).
  * @param delay Atraso na remoção visual (R63B+).
+ * @param byInvisibleFurniManager Indica se o mobi foi ocultado pelo Invisible Furni Manager (WIN63 2026-10-12+);
+ *   quando `true`, o client faz snapshot do objeto (`captureObject`) para restaurá-lo depois em vez de descartá-lo.
  */
 data class RoomFloorItemRemoveData(
     val roomItem: RoomItem,
     val expired: Boolean = false,
     val delay: Int = 0,
+    // TODO: propagar true quando o servidor suportar Invisible Furni Manager (Wired de ocultar mobis)
+    val byInvisibleFurniManager: Boolean = false,
 )
 
 @Suppress("unused", "UNUSED_PARAMETER")
@@ -64,6 +68,11 @@ class RoomFloorItemRemoveResponse {
             // A partir de 26/03/2013 (RELEASE63-201303261200), delay foi introduzido no 4º campo.
             if (isVersionAtLeast(2013, 3, 26)) {
                 writeInt(data.delay)
+            }
+
+            // A partir de 12/10/2026 (WIN63-202610121310), byInvisibleFurniManager foi introduzido no 5º campo.
+            if (isVersionAtLeast(2026, 10, 12)) {
+                writeBoolean(data.byInvisibleFurniManager)
             }
         }
     }
