@@ -21,6 +21,7 @@ package ovh.rwx.habbo.game.pet
 
 import com.fasterxml.jackson.module.kotlin.jacksonObjectMapper
 import com.fasterxml.jackson.module.kotlin.readValue
+import ovh.rwx.habbo.HabboServer
 import ovh.rwx.habbo.communication.*
 import ovh.rwx.habbo.database.user.UserInformationDao
 
@@ -29,7 +30,8 @@ data class PetData(
     val userId: Int,
     var roomId: Int,
     val name: String,
-    val race: Int,
+    /** Paleta do asset (o shampoo do cavalo troca). */
+    var race: Int,
     val type: Int,
     val color: String,
     var happiness: Int,
@@ -51,7 +53,7 @@ data class PetData(
 
     val experienceGoal: Int get() = PetLevel.getExperienceGoal(level)
 
-    val maxEnergy: Int get() = 100
+    val maxEnergy: Int get() = PetLevel.getMaxEnergy(level)
 
     val age: Int
         get() {
@@ -61,18 +63,33 @@ data class PetData(
 
     val look: String get() = "$type $race $color"
 
-    val isHorse: Boolean get() = type == 15
+    val isHorse: Boolean get() = type == PetAssets.HORSE
 
     val isMonsterPlant: Boolean get() = type == 16
 
+    /** Alguém está montado (só em memória; o cavaleiro fica no [ovh.rwx.habbo.game.room.user.RoomPet]). */
+    @Volatile
+    var ridden: Boolean = false
+
     // Lazy-parsed typed extra data
     val horseData: HorseExtraData? by lazy {
-        if (!isHorse) null else mapper.readValue(extraDataJson)
+        if (!isHorse) null else mapper.readValue(extraDataJson.ifBlank { "{}" })
     }
 
     val monsterPlantData: MonsterPlantExtraData? by lazy {
-        if (!isMonsterPlant) null else mapper.readValue(extraDataJson)
+        if (!isMonsterPlant) null else mapper.readValue(extraDataJson.ifBlank { "{}" })
     }
+
+    /** Partes customizadas da figura (camada, peça, paleta): crina, rabo e sela do cavalo. */
+    val customParts: List<Triple<Int, Int, Int>> get() = horseData?.customParts().orEmpty()
+
+    /** Figura em string (UsersMessageEvent): "tipo paleta cor [N camada peça paleta ...]". */
+    val figureString: String
+        get() {
+            val parts = customParts
+            if (parts.isEmpty()) return look
+            return "$look ${parts.size} " + parts.joinToString(" ") { "${it.first} ${it.second} ${it.third}" }
+        }
 
     fun serializeExtraData(): String = when {
         isHorse -> horseData?.let { mapper.writeValueAsString(it) } ?: "{}"
@@ -98,7 +115,8 @@ data class PetData(
     }
 
 
-    private fun HabboResponse.writePetFigureData() {
+    /** Figura do mascote no formato da release (inventário, compra, aviso de nível). */
+    fun HabboResponse.writePetFigureData() {
         // Pré-2011: Protocolo legado baseado em string de look
         if (isVersionBefore(2011, 2, 15)) {
             writeUTF(look)
@@ -115,13 +133,18 @@ data class PetData(
 
         // A partir de 2011-09-14 foi adicionado o breedId antes das partes customizadas
         if (isVersionAtLeast(2011, 9, 14)) {
-            writeInt(0) // todo: breedId
+            writeInt(if (isHorse) HabboServer.habboGame.petManager.breedOf(type, race) else 0)
         }
 
-        // A partir de 2011-09-08 foi introduzido o count de custom parts
+        // A partir de 2011-09-08 foi introduzido o count de custom parts: (camada, peça, paleta)
         if (isVersionAtLeast(2011, 9, 8)) {
-            writeInt(0) // custom part count (loop)
-            // Se count > 0: loop de writeInt, writeInt, writeInt
+            val parts = customParts
+            writeInt(parts.size)
+            parts.forEach { (layer, part, palette) ->
+                writeInt(layer)
+                writeInt(part)
+                writeInt(palette)
+            }
         }
     }
 
@@ -138,7 +161,15 @@ object PetLevel {
 
     const val MAX_LEVEL = 20
     const val MAX_HAPPINESS = 100
-    const val MAX_NUTRITION = 150
+
+    /** Fome e sede vão de 0 (satisfeito) a [MAX_NEED] (faminto/sedento). */
+    const val MAX_NEED = 100
+
+    /** Limiares de XP por nível (o client mostra em `skillTresholds` desde 2012-02). */
+    val thresholds: List<Int> get() = experienceThresholds.toList()
+
+    /** Energia cresce com o nível: um mascote treinado aguenta mais comandos antes de cansar. */
+    fun getMaxEnergy(level: Int): Int = 100 + (level.coerceIn(1, MAX_LEVEL) - 1) * 20
 
     fun getLevel(experience: Int): Int {
         for (i in experienceThresholds.indices) {

@@ -401,7 +401,7 @@ abstract class RoomEntity(
             return
         }
 
-        val z = room.roomGamemap.getAbsoluteHeight(stepVector2)
+        val z = room.roomGamemap.getAbsoluteHeight(stepVector2) + stepHeightOffset
 
         nextStepVector = Vector3(stepVector2, z)
 
@@ -409,7 +409,15 @@ abstract class RoomEntity(
             removeEntityStatuses()
             addStatus("mv", "${stepVector2.x},${stepVector2.y},$z")
         }
+
+        onStepPlanned(stepVector2)
     }
+
+    /** Altura somada a cada passo (o usuário montado anda 1 acima do chão, sobre o cavalo). */
+    protected open val stepHeightOffset: Double get() = 0.0
+
+    /** O próximo passo foi decidido (quem acompanha a entidade, como o cavalo montado, anda junto). */
+    protected open fun onStepPlanned(step: Vector2) {}
 
     protected open fun handleIdleCounter() {}
 

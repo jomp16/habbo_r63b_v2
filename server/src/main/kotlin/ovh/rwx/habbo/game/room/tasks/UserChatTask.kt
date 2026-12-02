@@ -25,7 +25,6 @@ import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 import ovh.rwx.habbo.communication.outgoing.room.RoomUserChatData
 import ovh.rwx.habbo.game.item.wired.trigger.SayTriggerData
 import ovh.rwx.habbo.game.item.wired.trigger.triggers.WiredTriggerSaysSomething
-import ovh.rwx.habbo.game.pet.PetTrick
 import ovh.rwx.habbo.game.room.IRoomTask
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.RoomChatMessageBubbles
@@ -198,20 +197,22 @@ class UserChatTask(
         }
     }
 
+    /**
+     * "<nome do mascote> <comando>": o painel de treino fala exatamente isso (com o texto `pet.command.<id>`); só o dono
+     * comanda. Nomes podem ter espaço: vence o nome mais longo que casar.
+     */
     private fun processPetCommands(room: Room, message: String) {
         val ownerId = roomUser.habboSession.userInformation.id
 
-        room.userManager.entities.values.filterIsInstance<RoomPet>().forEach { pet ->
-            if (pet.petData.userId != ownerId) return@forEach
+        val pet = room.userManager.entities.values.asSequence()
+            .filterIsInstance<RoomPet>()
+            .filter { it.petData.userId == ownerId && message.startsWith(it.petData.name + " ", ignoreCase = true) }
+            .maxByOrNull { it.petData.name.length } ?: return
 
-            val prefix = pet.petData.name + " "
-            if (!message.startsWith(prefix, ignoreCase = true)) return@forEach
+        val command = HabboServer.habboGame.petManager.commandWords
+            .find(message.substring(pet.petData.name.length + 1), pet.petData.type) ?: return
 
-            val command = message.substring(prefix.length).trim()
-            val trick = PetTrick.fromCommand(command) ?: return@forEach
-
-            pet.ai.handleCommand(trick).forEach(pet::executeAction)
-        }
+        pet.ai.handleCommand(command, roomUser)
     }
 }
 

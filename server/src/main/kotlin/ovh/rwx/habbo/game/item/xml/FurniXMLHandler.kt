@@ -52,6 +52,7 @@ class FurniXMLHandler : DefaultHandler() {
             "canlayon" -> furniXMLInfo?.canLayOn = content.trim() == "1"
             "customparams" -> furniXMLInfo?.customParams = content.trim()
             "offerid" -> furniXMLInfo?.offerId = content.trim().toInt()
+            "specialtype" -> furniXMLInfo?.specialType = content.trim().toIntOrNull() ?: 0
         }
     }
 

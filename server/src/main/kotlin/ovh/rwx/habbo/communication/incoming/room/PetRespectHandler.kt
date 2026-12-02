@@ -27,8 +27,6 @@ import ovh.rwx.habbo.communication.incoming.IncomingR63A
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 import ovh.rwx.habbo.game.pet.PetAchievements
-import ovh.rwx.habbo.game.room.Room
-import ovh.rwx.habbo.game.room.user.RoomPet
 import ovh.rwx.habbo.game.user.HabboSession
 
 @Suppress("unused", "UNUSED_PARAMETER")
@@ -41,32 +39,20 @@ class PetRespectHandler {
 
         val petId = habboRequest.readInt()
 
-        val roomPet = room.userManager.entities.values
-            .filterIsInstance<RoomPet>()
-            .find { it.petData.id == petId } ?: return
+        val roomPet = room.userManager.getPet(petId) ?: return
 
         habboSession.userStats.dailyPetRespectPoints--
         roomPet.petData.respect++
-        roomPet.petData.happiness = (roomPet.petData.happiness + 10).coerceAtMost(100)
+        roomPet.ai.onScratched()
 
-        // +10 XP per respect
-        addExperience(roomPet, room, 10)
         PetAchievements.onPetRespected(habboSession, roomPet.petData)
+        room.sendResponse(Outgoing.PET_RESPECT_NOTIFICATION, OutgoingR63A.PET_RESPECT_NOTIFICATION, roomPet.petData)
 
-        room.sendHabboResponse(Outgoing.PET_RESPECT_NOTIFICATION, roomPet.petData)
-        room.sendHabboResponse(OutgoingR63A.PET_RESPECT_NOTIFICATION, roomPet.petData)
+        // o carinho também treina: XP (estrela) e, se subir de nível, o aviso ao dono
+        roomPet.addExperience(RESPECT_EXPERIENCE)
     }
 
-    private fun addExperience(roomPet: RoomPet, room: Room, amount: Int) {
-        val oldLevel = roomPet.petData.level
-        roomPet.petData.experience += amount
-
-        if (roomPet.petData.level > oldLevel) {
-            // todo: send level up notification
-            PetAchievements.onPetLevelUp(roomPet.petData, oldLevel)
-        }
-
-        room.sendHabboResponse(Outgoing.PET_EXPERIENCE, roomPet.petData.id, roomPet.virtualID, amount)
-        room.sendHabboResponse(OutgoingR63A.PET_EXPERIENCE, roomPet.petData.id, roomPet.virtualID, amount)
+    private companion object {
+        const val RESPECT_EXPERIENCE = 10
     }
 }

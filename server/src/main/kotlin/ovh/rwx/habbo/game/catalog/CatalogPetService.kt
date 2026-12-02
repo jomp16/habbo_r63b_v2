@@ -25,7 +25,10 @@ import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 import ovh.rwx.habbo.communication.outgoing.catalog.CatalogPurchaseOkData
 import ovh.rwx.habbo.communication.outgoing.inventory.UnseenItemCategory
 import ovh.rwx.habbo.communication.outgoing.inventory.UnseenItemsData
+import ovh.rwx.habbo.database.item.ItemDao
+import ovh.rwx.habbo.database.item.ItemPurchaseData
 import ovh.rwx.habbo.database.pet.PetDao
+import ovh.rwx.habbo.game.item.InteractionType
 import ovh.rwx.habbo.game.pet.PetAchievements
 import ovh.rwx.habbo.game.user.HabboSession
 import ovh.rwx.habbo.game.currency.CurrencyService
@@ -70,8 +73,7 @@ class CatalogPetService {
 
         habboSession.habboInventory.addPet(petData, openInventory = true)
         PetAchievements.onPetAcquired(habboSession.userInformation.id)
-
-        // todo: give 1 free pet food
+        giveStarterFood(habboSession, catalogItem)
 
         habboSession.sendResponse(
             Outgoing.INVENTORY_UNSEEN_ITEMS,
@@ -84,5 +86,19 @@ class CatalogPetService {
             OutgoingR63A.CATALOG_PURCHASE_OK,
             CatalogPurchaseOkData(catalogItem, emptyList())
         )
+    }
+
+    /**
+     * A oferta de mascote é "<mascote> e comida inicial" (productdata `a0 petN`): o mobi da oferta (`item_name`, ex.
+     * `petfood3` = Repolho) vai de brinde junto com o mascote. Só se for comida de mascote: o `item_name` também
+     * serve só para satisfazer a chave estrangeira do catálogo.
+     */
+    private fun giveStarterFood(habboSession: HabboSession, catalogItem: CatalogItem) {
+        val food = catalogItem.furnishing.takeIf { it.interactionType == InteractionType.PET_FOOD } ?: return
+        val items = ItemDao.addItems(
+            habboSession.userInformation.id,
+            listOf(ItemPurchaseData(food, "0", limited = false, buildersClub = false))
+        )
+        habboSession.habboInventory.addItems(items)
     }
 }

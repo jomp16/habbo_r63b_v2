@@ -26,7 +26,6 @@ import ovh.rwx.habbo.communication.incoming.Incoming
 import ovh.rwx.habbo.communication.incoming.IncomingR63A
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
-import ovh.rwx.habbo.game.room.user.RoomPet
 import ovh.rwx.habbo.game.user.HabboSession
 
 @Suppress("unused", "UNUSED_PARAMETER")
@@ -37,9 +36,7 @@ class PetInfoHandler {
         val room = habboSession.currentRoom ?: return
         val petId = habboRequest.readInt()
 
-        val roomPet = room.userManager.entities.values
-            .filterIsInstance<RoomPet>()
-            .find { it.petData.id == petId } ?: return
+        val roomPet = room.userManager.getPet(petId) ?: return
 
         habboSession.sendResponse(Outgoing.PET_INFO, OutgoingR63A.PET_INFO, roomPet.petData, habboSession.userInformation.id)
     }

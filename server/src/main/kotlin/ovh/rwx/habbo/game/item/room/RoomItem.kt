@@ -129,11 +129,16 @@ data class RoomItem(
 
             writeInt(-1) // rentals / expiry
 
-            // Usage Policy virou Int em 13/01/2012; antes era Boolean (desde 12/05/2011)
+            // Usage Policy virou Int em 13/01/2012 (0=ninguém, 1=direitos, 2=todos); antes era Boolean (desde 12/05/2011)
+            val usagePolicy = when {
+                furnishing.interactionType == InteractionType.PET_PRODUCT -> 2
+                furnishing.interactionModesCount > 1 -> 1
+                else -> 0
+            }
             if (isVersionAtLeast(2012, 1, 13)) {
-                writeInt(if (furnishing.interactionModesCount > 1) 1 else 0)
+                writeInt(usagePolicy)
             } else if (isVersionAtLeast(2011, 5, 12)) {
-                writeBoolean(furnishing.interactionModesCount > 1)
+                writeBoolean(usagePolicy > 0)
             }
 
             // Owner ID presente a partir de 21/09/2011 (RELEASE63-36096)

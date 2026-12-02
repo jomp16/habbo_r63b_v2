@@ -22,16 +22,32 @@ package ovh.rwx.habbo.communication.outgoing.room.pet
 import ovh.rwx.habbo.communication.HabboResponse
 import ovh.rwx.habbo.communication.Response
 import ovh.rwx.habbo.communication.ResponseR63A
+import ovh.rwx.habbo.communication.isVersionAtLeast
+import ovh.rwx.habbo.communication.isVersionBefore
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 import ovh.rwx.habbo.game.pet.PetData
 import ovh.rwx.habbo.game.pet.PetLevel
 
+/**
+ * PetInfoMessageEvent, unificado (habbo-timeline, 2009-2026; estável desde 2012-04-18):
+ * `id, name, level, maxLevel, experience, experienceGoal, energy, maxEnergy, nutrition, maxNutrition` e:
+ * - figura (String) até 2011-08-17;
+ * - `respect, ownerId`, depois `age, ownerName` (as builds de 2009-11-19 a 2009-11-27 liam `ownerName, age`);
+ * - 2011-09-14: rarityLevel (Int); 2011-10-03: hasSaddle, isRiding; 2012-02-03: skillTresholds (LOOP Int);
+ *   2012-02-22: accessRights (quem pode montar); 2012-03-23: canBreed; 2012-03-29: canHarvest;
+ *   2012-04-11: canRevive, rarityLevel, maxWellBeingSeconds, remainingWellBeingSeconds;
+ *   2012-04-12: remainingGrowingSeconds; 2012-04-18: hasBreedingPermission.
+ *
+ * O client mostra `nutrition` na barra de felicidade do infostand: é a felicidade do mascote.
+ */
 @Suppress("unused", "UNUSED_PARAMETER")
 class PetInfoResponse {
     @Response(Outgoing.PET_INFO)
+    @ResponseR63A(OutgoingR63A.PET_INFO)
     fun response(habboResponse: HabboResponse, petData: PetData, viewingUserId: Int) {
         val horse = petData.horseData
+        val plant = petData.monsterPlantData
 
         habboResponse.apply {
             writeInt(petData.id)
@@ -44,43 +60,41 @@ class PetInfoResponse {
             writeInt(petData.maxEnergy)
             writeInt(petData.happiness)
             writeInt(PetLevel.MAX_HAPPINESS)
-            writeInt(petData.respect)
-            writeInt(petData.userId)
-            writeInt(petData.age)
-            writeUTF(petData.ownerName)
-            writeInt(1) // rarity
-            writeBoolean(horse?.hasSaddle ?: false)
-            writeBoolean(false) // isRiding
-            writeInt(0) // canBreed (monsterplant)
-            writeInt(if (horse?.anyoneCanRide == true) 1 else 0)
-            writeBoolean(false) // canBreed (monsterplant)
-            writeBoolean(false) // canHarvest (monsterplant)
-            writeBoolean(false) // isDead (monsterplant)
-            writeInt(0) // rarity (monsterplant)
-            writeInt(0) // maxTimeToLive (monsterplant)
-            writeInt(0) // remainingTimeToLive (monsterplant)
-            writeInt(0) // remainingGrowTime (monsterplant)
-            writeBoolean(false) // isPubliclyBreedable (monsterplant)
-        }
-    }
 
-    @ResponseR63A(OutgoingR63A.PET_INFO)
-    fun responseR63A(habboResponse: HabboResponse, petData: PetData, viewingUserId: Int) {
-        habboResponse.apply {
-            writeInt(petData.id)
-            writeUTF(petData.name)
-            writeInt(petData.level)
-            writeInt(PetLevel.MAX_LEVEL)
-            writeInt(petData.experience)
-            writeInt(petData.experienceGoal)
-            writeInt(petData.energy)
-            writeInt(petData.maxEnergy)
-            writeInt(petData.happiness)
-            writeInt(PetLevel.MAX_HAPPINESS)
+            if (isVersionBefore(2011, 8, 17)) writeUTF(petData.look)
+
             writeInt(petData.respect)
             writeInt(petData.userId)
-            writeInt(petData.age)
-            writeUTF(petData.ownerName)
+
+            if (isVersionBefore(2009, 11, 27)) {
+                writeUTF(petData.ownerName)
+                writeInt(petData.age)
+            } else {
+                writeInt(petData.age)
+                writeUTF(petData.ownerName)
+            }
+
+            if (isVersionAtLeast(2011, 9, 14)) writeInt(1) // rarityLevel
+            if (isVersionAtLeast(2011, 10, 3)) {
+                writeBoolean(horse?.hasSaddle ?: false)
+                writeBoolean(petData.ridden) // isRiding
+            }
+            if (isVersionAtLeast(2012, 2, 3)) {
+                val thresholds = PetLevel.thresholds
+                writeInt(thresholds.size)
+                thresholds.forEach { writeInt(it) }
+            }
+            if (isVersionAtLeast(2012, 2, 22)) writeInt(if (horse?.anyoneCanRide == true) 1 else 0)
+            if (isVersionAtLeast(2012, 3, 23)) writeBoolean(plant?.breedable ?: false) // canBreed
+            if (isVersionAtLeast(2012, 3, 29)) writeBoolean(false) // canHarvest
+            if (isVersionAtLeast(2012, 4, 11)) {
+                writeBoolean(plant?.isDead ?: false) // canRevive
+                writeInt(plant?.rarity ?: 0) // rarityLevel (planta monstro)
+                writeInt(0) // maxWellBeingSeconds
+                writeInt(0) // remainingWellBeingSeconds
+            }
+            if (isVersionAtLeast(2012, 4, 12)) writeInt(0) // remainingGrowingSeconds
+            if (isVersionAtLeast(2012, 4, 18)) writeBoolean(plant?.allowBreed ?: false) // hasBreedingPermission
         }
     }
 }

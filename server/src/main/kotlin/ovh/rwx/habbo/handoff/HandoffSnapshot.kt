@@ -262,13 +262,18 @@ data class PetSnapshot(
     val ai: PetAiSnapshot? = null,
 )
 
+/** Estado do [ovh.rwx.habbo.game.pet.PetAI]. Nomes desconhecidos (payload antigo) voltam parado e livre. */
 data class PetAiSnapshot(
     val state: String,
-    val trick: String? = null,
-    val trickTicksRemaining: Int = 0,
-    val followOwnerVirtualId: Int = 0,
-    val ticksInState: Int = 0,
+    val mode: String = "FREE",
+    val ticksLeft: Int = 0,
+    val followSide: Int = 0,
+    val silent: Boolean = false,
+    val searchCooldown: Int = 0,
     val decayCounter: Int = 0,
-    val nextIdleDuration: Int = 0,
-    val nextRoamDuration: Int = 0,
+    val saveCounter: Int = 0,
+    val targetItemId: Int = 0,
+    val targetActivity: String = "IDLE",
+    /** Cavalo montado: virtualId do cavaleiro, religado na etapa 2 (os usuários voltam depois dos mascotes). */
+    val riderVirtualId: Int = 0,
 )

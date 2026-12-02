@@ -19,17 +19,26 @@
 
 package ovh.rwx.habbo.game.room.user
 
+import ovh.rwx.habbo.HabboServer
 import ovh.rwx.habbo.communication.HabboResponse
 import ovh.rwx.habbo.communication.isVersionAtLeast
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
-import ovh.rwx.habbo.communication.outgoing.room.RoomUserChatData
+import ovh.rwx.habbo.communication.outgoing.room.pet.PetCommandsData
+import ovh.rwx.habbo.database.item.ItemDao
+import ovh.rwx.habbo.database.pet.PetDao
+import ovh.rwx.habbo.game.item.InteractionType
+import ovh.rwx.habbo.game.item.room.RoomItem
 import ovh.rwx.habbo.game.pet.PetAI
 import ovh.rwx.habbo.game.pet.PetAchievements
-import ovh.rwx.habbo.game.pet.PetAction
+import ovh.rwx.habbo.game.pet.PetAssets
 import ovh.rwx.habbo.game.pet.PetData
-import ovh.rwx.habbo.game.room.Room
+import ovh.rwx.habbo.game.pet.PetVocals
+import ovh.rwx.habbo.communication.outgoing.room.RoomUserChatData
 import ovh.rwx.habbo.game.room.RoomChatMessageBubbles
+import ovh.rwx.habbo.game.room.Room
+import ovh.rwx.habbo.util.Direction
+import ovh.rwx.habbo.util.Vector2
 import ovh.rwx.habbo.util.Vector3
 
 class RoomPet(
@@ -43,65 +52,173 @@ class RoomPet(
 
     val ai = PetAI(this)
 
+    /** Quem está montado (cavalo). Só em memória; o handoff leva o virtualId ([PetAI.captureHandoff]). */
+    var rider: RoomUser? = null
+
     override fun onEffectChanged(effectId: Int) {}
 
     override fun processEntityTimers() {
-        ai.tick().forEach(::executeAction)
-    }
-
-    fun executeAction(action: PetAction) {
-        when (action) {
-            is PetAction.Say -> broadcastPetChat(action.message)
-            is PetAction.MoveTo -> moveTo(action.x, action.y)
-            is PetAction.SetStatus -> addStatus(action.key, action.value, action.durationMs)
-            is PetAction.RemoveStatus -> removeStatus(action.key)
-            is PetAction.GainExperience -> addExperience(action.amount)
-            is PetAction.Sleep -> enterSleep()
-            is PetAction.WakeUp -> exitSleep()
+        val currentRider = rider
+        if (currentRider != null) {
+            followRiderIdle(currentRider)
+            ai.tickRidden()
+        } else {
+            ai.tick()
         }
     }
 
-    private fun broadcastPetChat(message: String) {
-        if (room.roomData.muteAllPets) return
+    /**
+     * Passo do cavaleiro que o cavalo acompanha. Não vai para o [nextStepVector]: o cavalo comitaria no próprio tick
+     * (que pode rodar logo depois do do cavaleiro) e ficaria meio passo à frente; ele muda de ladrilho junto com o
+     * cavaleiro ([commitRiderStep]).
+     */
+    private var riderStep: Vector2? = null
 
+    /** O cavaleiro decidiu o próximo passo: o cavalo anuncia o mesmo `mv`. */
+    fun followRider(step: Vector2, rotation: Int) {
+        val z = room.roomGamemap.getAbsoluteHeight(step)
+        riderStep = step
+        setPosture(null)
+        addStatus("mv", "${step.x},${step.y},$z")
+        bodyRotation = rotation
+        headRotation = rotation
+        updateNeeded = true
+    }
+
+    /** O cavaleiro comitou o passo: o cavalo chega ao mesmo ladrilho no mesmo instante. */
+    fun commitRiderStep() {
+        val step = riderStep ?: return
+        riderStep = null
+        val old = currentVector3.vector2
+        currentVector3 = Vector3(step, room.roomGamemap.getAbsoluteHeight(step))
+        room.roomGamemap.updateRoomEntityMovement(this, old, step)
+        updateNeeded = true
+    }
+
+    fun clearRiderStep() {
+        riderStep = null
+    }
+
+    /** Cavaleiro parado: tira o `mv` e corrige qualquer diferença de ladrilho ou rotação. */
+    private fun followRiderIdle(rider: RoomUser) {
+        if (riderStep != null) return
+        if (!rider.walking && statusMap.containsKey("mv")) removeStatus("mv")
+        val target = rider.currentVector3.vector2
+        if (currentVector3.vector2 != target && !rider.walking) {
+            val old = currentVector3.vector2
+            currentVector3 = Vector3(target, room.roomGamemap.getAbsoluteHeight(target))
+            room.roomGamemap.updateRoomEntityMovement(this, old, target)
+            updateNeeded = true
+        }
+        if (bodyRotation != rider.bodyRotation) {
+            bodyRotation = rider.bodyRotation
+            headRotation = rider.bodyRotation
+            updateNeeded = true
+        }
+    }
+
+    // region Ações usadas pela IA
+
+    private val actions get() = PetAssets.of(petData.type)
+
+    /**
+     * Troca a postura (posturas são exclusivas); `null` = em pé. Postura que o asset do tipo não tem vira em pé (o client
+     * não a desenharia).
+     */
+    fun setPosture(posture: String?) {
+        val target = posture?.takeIf { actions.has(it) && it != "std" && it != "mv" }
+        statusMap.keys.filter { it != target && it in actions.postures && it != "mv" }.forEach { removeStatus(it) }
+        if (target != null) addStatus(target, if (target == "sit" || target == "lay") heightOnTile() else "")
+        updateNeeded = true
+    }
+
+    /** Gesto curto (status `gst` que expira sozinho): o primeiro de [preferred] que o asset tem. */
+    fun gesture(vararg preferred: String) {
+        val gesture = PetAssets.gesture(petData.type, *preferred) ?: return
+        addStatus("gst", gesture, GESTURE_MS)
+    }
+
+    /** Fala do tipo para a categoria ([PetVocals]); nada se a sala silenciou os mascotes ou o tipo não tem falas. */
+    fun speak(category: PetVocals.Category) {
+        if (room.roomData.muteAllPets) return
+        val message = HabboServer.habboGame.petManager.vocals.random(petData.type, category) ?: return
         room.sendResponse(
             Outgoing.ROOM_USER_CHAT,
             OutgoingR63A.ROOM_USER_CHAT,
-            RoomUserChatData(
-                virtualId = virtualID,
-                message = message,
-                emotion = 0,
-                bubble = RoomChatMessageBubbles.NORMAL
-            )
+            RoomUserChatData(virtualId = virtualID, message = message, emotion = 0, bubble = RoomChatMessageBubbles.NORMAL)
         )
     }
 
-    private fun addExperience(amount: Int) {
+    fun walkTo(x: Int, y: Int, item: RoomItem? = null) {
+        setPosture(null)
+        moveTo(x, y, actingItem = item)
+    }
+
+    fun face(x: Int, y: Int) {
+        val rotation = Direction.calculate(currentVector3.x, currentVector3.y, x, y)
+        bodyRotation = rotation
+        headRotation = rotation
+        updateNeeded = true
+    }
+
+    fun standingOn(type: InteractionType): Boolean =
+        room.roomGamemap.getHighestItem(currentVector3.vector2)?.furnishing?.interactionType == type
+
+    /** Sobe no ninho (o ninho pode não ser andável: o mascote entra mesmo assim, como na cama). */
+    fun stepOnto(item: RoomItem) {
+        val target = item.position.vector2
+        if (currentVector3.vector2 == target) return
+        if (room.roomGamemap.getEntitiesFromVector2(target).any { it !== this }) return
+
+        val old = currentVector3.vector2
+        currentVector3 = Vector3(target, room.roomGamemap.getAbsoluteHeight(target))
+        room.roomGamemap.updateRoomEntityMovement(this, old, target)
+        bodyRotation = item.rotation
+        headRotation = item.rotation
+        updateNeeded = true
+    }
+
+    fun ownerInRoom(): RoomUser? = room.userManager.entities.values
+        .firstOrNull { it is RoomUser && it.habboSession.userInformation.id == petData.userId } as RoomUser?
+
+    fun setItemState(item: RoomItem, state: String) {
+        if (item.extraData == state) return
+        item.extraData = state
+        item.update(updateDb = true, updateClient = true)
+    }
+
+    /** A comida acabou: sai da sala e do banco. */
+    fun consumeItem(item: RoomItem) {
+        if (room.itemManager.removeItem(null, item)) ItemDao.deleteItems(listOf(item.id))
+    }
+
+    // endregion
+
+    /**
+     * XP para todos na sala (a estrela do PET_EXPERIENCE). Subindo de nível: aviso ao dono (PET_LEVEL_NOTIFICATION),
+     * comandos liberados reenviados (o client guarda a lista por mascote) e conquista.
+     */
+    fun addExperience(amount: Int) {
         val oldLevel = petData.level
         petData.experience += amount
 
-        room.sendHabboResponse(Outgoing.PET_EXPERIENCE, petData.id, virtualID, amount)
-        room.sendHabboResponse(OutgoingR63A.PET_EXPERIENCE, petData.id, virtualID, amount)
+        room.sendResponse(Outgoing.PET_EXPERIENCE, OutgoingR63A.PET_EXPERIENCE, petData.id, virtualID, amount)
 
         if (petData.level > oldLevel) {
             PetAchievements.onPetLevelUp(petData, oldLevel)
-            broadcastPetChat("*leveled up to level ${petData.level}!*")
+            gesture("joy", "sml")
+            speak(PetVocals.Category.LEVEL_UP)
+            HabboServer.habboSessionManager.getHabboSessionById(petData.userId)?.let { owner ->
+                owner.sendResponse(Outgoing.PET_LEVEL_NOTIFICATION, OutgoingR63A.PET_LEVEL_NOTIFICATION, petData)
+                owner.sendResponse(Outgoing.PET_COMMANDS, OutgoingR63A.PET_COMMANDS, PetCommandsData.of(petData))
+            }
         }
     }
 
-    private fun enterSleep() {
-        removeEntityStatuses()
-        addStatus("lay")
-        addStatus("slp")
-        broadcastPetChat("ZzzZzz...")
-        updateNeeded = true
-    }
-
-    private fun exitSleep() {
-        removeStatus("lay")
-        removeStatus("slp")
-        broadcastPetChat("*wakes up*")
-        updateNeeded = true
+    /** Grava posição e estado (write-behind por mascote). */
+    fun save() {
+        syncPosition()
+        PetDao.savePet(petData)
     }
 
     fun syncPosition() {
@@ -111,23 +228,8 @@ class RoomPet(
         petData.rot = bodyRotation
     }
 
-    private fun buildLookString(): String {
-        val base = petData.look
-        val horse = petData.horseData ?: return base
-
-        val parts = mutableListOf<String>()
-
-        // Layer 2: Crina (Mane)
-        parts.add("2 ${horse.hairStyle} ${horse.hairColor}")
-        // Layer 3: Rabo (Tail)
-        parts.add("3 ${horse.hairStyle} ${horse.hairColor}")
-        // Layer 4: Sela
-        if (horse.hasSaddle) {
-            parts.add("4 9 0")
-        }
-
-        return "$base ${parts.size} ${parts.joinToString(" ")}"
-    }
+    private fun heightOnTile(): String =
+        room.roomGamemap.getHighestItem(currentVector3.vector2)?.height?.toString() ?: ""
 
     /**
      * Serialização unificada (UsersMessageEvent, ramo pet userType==2) — evolução AS3:
@@ -144,7 +246,7 @@ class RoomPet(
             writeInt(petData.id)
             writeUTF(petData.name)
             writeUTF("") // motto
-            writeUTF(buildLookString())
+            writeUTF(petData.figureString)
             writeInt(virtualID)
             writeInt(currentVector3.x)
             writeInt(currentVector3.y)
@@ -163,7 +265,7 @@ class RoomPet(
 
                 writeBoolean(horse?.hasSaddle ?: false)
 
-                if (isVersionAtLeast(2012, 3, 23)) writeBoolean(false) // isRiding
+                if (isVersionAtLeast(2012, 3, 23)) writeBoolean(petData.ridden) // isRiding
                 if (isVersionAtLeast(2012, 3, 29)) writeBoolean(false) // canBreed
                 if (isVersionAtLeast(2012, 4, 11)) writeBoolean(false) // canHarvest
                 if (isVersionAtLeast(2012, 4, 24)) writeBoolean(false) // canRevive
@@ -175,5 +277,9 @@ class RoomPet(
                 }
             }
         }
+    }
+
+    companion object {
+        private const val GESTURE_MS = 3000
     }
 }

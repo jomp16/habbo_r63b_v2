@@ -47,6 +47,9 @@ object PetAchievements {
         progressOwner(petData.userId, "ACH_PetRespectReceiver", 1)
     }
 
+    /** O mascote comeu uma porção ("Feeding your pets", artigo Pet Training de 2009). */
+    fun onPetFed(petData: PetData) = progressOwner(petData.userId, "ACH_PetFeeding", 1)
+
     /** O mascote subiu de nível: o dono acumula os níveis treinados. */
     fun onPetLevelUp(petData: PetData, oldLevel: Int) {
         val gained = petData.level - oldLevel

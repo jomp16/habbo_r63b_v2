@@ -19,13 +19,30 @@
 
 package ovh.rwx.habbo.game.pet
 
+/**
+ * Cavalo (`users_pets.extra_data`). Crina e rabo (camadas 3 e 2 do `horse.swf`) usam a mesma peça e paleta, como os
+ * produtos da Sulake (`15 2,3 …`); peça -1 = a padrão do asset. A sela é a camada 4: [saddlePart]/[saddlePalette]
+ * e o efeito de avatar ao montar ([saddleEffect]) vêm do `customparams` do mobi de sela, guardado em [saddleFurni]
+ * para devolvê-lo ao tirar a sela. Campos novos sempre com default (lê o JSON antigo).
+ */
 data class HorseExtraData(
     var hairStyle: Int = -1,
     var hairColor: Int = 0,
     var hasSaddle: Boolean = false,
     var anyoneCanRide: Boolean = false,
-    var saddleItemId: Int = 0
-)
+    var saddleItemId: Int = 0,
+    var saddlePart: Int = 9,
+    var saddlePalette: Int = 0,
+    var saddleEffect: Int = 77,
+    var saddleFurni: String = "horse_saddle1"
+) {
+    /** Partes customizadas da figura: (camada, peça, paleta). */
+    fun customParts(): List<Triple<Int, Int, Int>> = buildList {
+        add(Triple(2, hairStyle, hairColor))
+        add(Triple(3, hairStyle, hairColor))
+        if (hasSaddle) add(Triple(4, saddlePart, saddlePalette))
+    }
+}
 
 data class MonsterPlantExtraData(
     var breedable: Boolean = false,

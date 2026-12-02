@@ -24,8 +24,6 @@ import ovh.rwx.habbo.communication.Handler
 import ovh.rwx.habbo.communication.HandlerR63A
 import ovh.rwx.habbo.communication.incoming.Incoming
 import ovh.rwx.habbo.communication.incoming.IncomingR63A
-import ovh.rwx.habbo.database.pet.PetDao
-import ovh.rwx.habbo.game.room.user.RoomPet
 import ovh.rwx.habbo.game.user.HabboSession
 
 @Suppress("unused", "UNUSED_PARAMETER")
@@ -36,23 +34,13 @@ class RoomTakePetHandler {
         val room = habboSession.currentRoom ?: return
         val petId = habboRequest.readInt()
 
-        val roomPet = room.userManager.entities.values
-            .filterIsInstance<RoomPet>()
-            .find { it.petData.id == petId } ?: return
+        val roomPet = room.userManager.getPet(petId) ?: return
 
-        // Only owner or room owner can take the pet
+        // o dono do mascote ou o dono do quarto (que devolve o mascote ao inventário do dono, mesmo offline)
         if (roomPet.petData.userId != habboSession.userInformation.id &&
             !room.userManager.hasRights(habboSession, ownerRight = true)
         ) return
 
-        roomPet.syncPosition()
-        roomPet.petData.roomId = 0
-        PetDao.savePet(roomPet.petData)
-
-        room.userManager.removeEntity(roomPet, notifyClient = false, kickNotification = false)
-
-        // Add back to owner's inventory
-        val ownerSession = habboSession.takeIf { it.userInformation.id == roomPet.petData.userId }
-        ownerSession?.habboInventory?.addPet(roomPet.petData)
+        room.userManager.returnPetToOwner(roomPet)
     }
 }

@@ -19,306 +19,674 @@
 
 package ovh.rwx.habbo.game.pet
 
+import ovh.rwx.habbo.game.item.InteractionType
+import ovh.rwx.habbo.game.item.room.RoomItem
 import ovh.rwx.habbo.game.room.user.RoomPet
 import ovh.rwx.habbo.game.room.user.RoomUser
 import ovh.rwx.habbo.handoff.PetAiSnapshot
+import ovh.rwx.habbo.util.Direction
 import ovh.rwx.habbo.util.Vector2
+import kotlin.math.abs
+import kotlin.random.Random
 
-class PetAI(private val roomPet: RoomPet) {
-    var state: PetState = PetState.Idle
-        private set
+/**
+ * Comportamento do mascote, um passo por tick maior da sala (500 ms), sempre na thread da sala.
+ *
+ * Regras (artigo "Pet Training" de 2009 e FAQ de mascotes da Sulake):
+ * - comando obedecido dá XP (a estrela do PET_EXPERIENCE) e cansa; cansado, com fome ou com sede, ele desobedece;
+ * - quanto maior o nível, mais obediente;
+ * - comer recupera energia e cada comida rende várias porções; água, brinquedo e ninho são usados sozinhos;
+ * - faminto, fica fraco e triste e dorme o tempo todo; dorme no ninho se houver um na sala.
+ *
+ * As posturas e gestos são os do asset do cachorro (`dog.swf`): posturas `std sit lay beg ded jmp pla spk eat snf scr`,
+ * gestos (`gst`) `sml sad agr puz joy`. Não existe postura de sono nem de beber: dorme deitado e bebe com `eat`.
+ */
+class PetAI(private val pet: RoomPet) {
+    /** O que o mascote está fazendo agora. */
+    private enum class Activity { IDLE, ROAM, GO_TO_ITEM, EAT, DRINK, PLAY, SLEEP, POSE, GO_TO_OWNER, RIDDEN }
 
-    private var ticksInState: Int = 0
-    private var decayCounter: Int = 0
-    private var nextIdleDuration: Int = randomIdleDuration()
-    private var nextRoamDuration: Int = randomRoamDuration()
+    /** Ordem do dono que vale até "livre": parado no lugar ou seguindo (lado: -1 esquerda, 0 atrás, 1 direita). */
+    private enum class Mode { FREE, STAY, FOLLOW }
 
-    private val petData get() = roomPet.petData
+    private var activity = Activity.IDLE
+    private var mode = Mode.FREE
+    private var followSide = 0
+    private var silent = false
 
-    internal fun captureHandoff(): PetAiSnapshot {
-        val current = state
-        return PetAiSnapshot(
-            state = when (current) {
-                PetState.Idle -> "Idle"
-                PetState.Roaming -> "Roaming"
-                PetState.Sleeping -> "Sleeping"
-                PetState.SeekingFood -> "SeekingFood"
-                PetState.SeekingWater -> "SeekingWater"
-                PetState.Begging -> "Begging"
-                is PetState.PerformingTrick -> "PerformingTrick"
-                is PetState.FollowingOwner -> "FollowingOwner"
-            },
-            trick = (current as? PetState.PerformingTrick)?.trick?.name,
-            trickTicksRemaining = (current as? PetState.PerformingTrick)?.ticksRemaining ?: 0,
-            followOwnerVirtualId = (current as? PetState.FollowingOwner)?.ownerVirtualId ?: 0,
-            ticksInState = ticksInState,
-            decayCounter = decayCounter,
-            nextIdleDuration = nextIdleDuration,
-            nextRoamDuration = nextRoamDuration,
-        )
-    }
+    /** Ticks restantes da atividade atual (pose, comer, beber, brincar) ou até a próxima decisão (parado). */
+    private var ticksLeft = randomIdle()
+    private var decayCounter = 0
+    private var saveCounter = 0
 
-    internal fun restoreHandoff(snapshot: PetAiSnapshot) {
-        state = when (snapshot.state) {
-            "Roaming" -> PetState.Roaming
-            "Sleeping" -> PetState.Sleeping
-            "SeekingFood" -> PetState.SeekingFood
-            "SeekingWater" -> PetState.SeekingWater
-            "Begging" -> PetState.Begging
-            "PerformingTrick" -> snapshot.trick?.let { runCatching { PetTrick.valueOf(it) }.getOrNull() }
-                ?.let { PetState.PerformingTrick(it, snapshot.trickTicksRemaining) } ?: PetState.Idle
-            "FollowingOwner" -> PetState.FollowingOwner(snapshot.followOwnerVirtualId)
-            else -> PetState.Idle
-        }
-        ticksInState = snapshot.ticksInState
-        decayCounter = snapshot.decayCounter
-        nextIdleDuration = snapshot.nextIdleDuration
-        nextRoamDuration = snapshot.nextRoamDuration
-    }
+    /** Mobi alvo (comida, água, brinquedo, ninho, bola) e o que fazer ao chegar. */
+    private var targetItemId = 0
+    private var targetActivity = Activity.IDLE
 
-    fun tick(): List<PetAction> {
-        ticksInState++
-        decayCounter++
+    /** Sem comida/água/ninho na sala: não procura de novo a cada tick. */
+    private var searchCooldown = 0
 
-        val actions = mutableListOf<PetAction>()
+    /**
+     * Ticks de espera depois de mandar andar: o moveTo só agenda o UserMoveTask (roda no próximo tick da sala), então
+     * logo após o pedido o mascote ainda parece parado e a IA concluiria que já chegou.
+     */
+    private var walkGrace = 0
 
-        // Decay needs every ~30s (60 ticks × 500ms)
-        if (decayCounter >= 60) {
+    private val data get() = pet.petData
+    private val room get() = pet.room
+
+    private val isStarving get() = data.hunger >= STARVING
+    private val isTired get() = data.energy <= data.maxEnergy * TIRED_PERCENT / 100
+
+    // region Tick
+
+    fun tick() {
+        if (++decayCounter >= DECAY_TICKS) {
             decayCounter = 0
-            actions += decayNeeds()
+            decayNeeds()
+        }
+        if (++saveCounter >= SAVE_TICKS) {
+            saveCounter = 0
+            pet.save()
+        }
+        if (searchCooldown > 0) searchCooldown--
+        val settling = walkGrace > 0
+        if (settling) walkGrace--
+
+        when (activity) {
+            Activity.SLEEP -> tickSleep()
+            Activity.EAT, Activity.DRINK, Activity.PLAY, Activity.POSE -> if (--ticksLeft <= 0) finishTimedActivity()
+            Activity.GO_TO_ITEM, Activity.GO_TO_OWNER -> if (!settling && !pet.walking) arrivedWithoutTrigger()
+            Activity.ROAM -> if (!settling && !pet.walking) becomeIdle()
+            // montado sem cavaleiro (não deveria acontecer): volta a ser livre
+            Activity.RIDDEN -> if (pet.rider == null) becomeIdle()
+            Activity.IDLE -> {}
         }
 
-        // Evaluate state transition
-        evaluateStateTransition()?.let { newState ->
-            actions += transitionTo(newState)
-        }
-
-        // Execute current state behavior
-        actions += executeState()
-
-        return actions
+        if (activity == Activity.IDLE || activity == Activity.ROAM) decide()
+        if (mode == Mode.FOLLOW && activity != Activity.SLEEP) tickFollow()
     }
 
-    private fun decayNeeds(): List<PetAction> {
-        if (state is PetState.Sleeping) {
-            // Sleeping recovers energy
-            petData.energy = (petData.energy + 5).coerceAtMost(petData.maxEnergy)
-            return emptyList()
+    /**
+     * Montado: o cavalo só acompanha o cavaleiro ([ovh.rwx.habbo.game.room.user.RoomPet.followRider]). Cansa mais que
+     * andando sozinho e, sem energia, o cavaleiro desce ("o cavalo precisa de alguma energia para ser montado").
+     */
+    fun tickRidden() {
+        if (++decayCounter >= DECAY_TICKS) {
+            decayCounter = 0
+            needs(hunger = 1, thirst = 1)
+            data.energy = (data.energy - (data.maxEnergy * RIDING_ENERGY_PERCENT / 100).coerceAtLeast(1)).coerceAtLeast(0)
         }
-
-        petData.hunger = (petData.hunger + 2).coerceAtMost(PetLevel.MAX_NUTRITION)
-        petData.thirst = (petData.thirst + 2).coerceAtMost(PetLevel.MAX_NUTRITION)
-        petData.happiness = (petData.happiness - 1).coerceAtLeast(0)
-        petData.energy = (petData.energy - 1).coerceAtLeast(0)
-
-        return emptyList()
+        if (++saveCounter >= SAVE_TICKS) {
+            saveCounter = 0
+            pet.save()
+        }
+        if (data.energy <= 0) pet.rider?.let { HorseRiding.dismount(it) }
     }
 
-    private fun evaluateStateTransition(): PetState? {
-        // Priority-based evaluation
-        if (petData.energy <= 10 && state !is PetState.Sleeping) return PetState.Sleeping
-        if (state is PetState.Sleeping && petData.energy >= 80) return PetState.Idle
-        if (state is PetState.PerformingTrick || state is PetState.FollowingOwner) return null
-
-        if (petData.hunger >= 80 && state !is PetState.SeekingFood) return PetState.SeekingFood
-        if (petData.thirst >= 80 && state !is PetState.SeekingWater) return PetState.SeekingWater
-        if (petData.happiness < 20 && state !is PetState.Begging) return PetState.Begging
-
-        return when (state) {
-            is PetState.Idle -> if (ticksInState > nextIdleDuration) PetState.Roaming else null
-            is PetState.Roaming -> if (ticksInState > nextRoamDuration) PetState.Idle else null
-            is PetState.Begging -> if (ticksInState > 12 || petData.happiness >= 40) PetState.Idle else null
-            is PetState.SeekingFood -> if (ticksInState > 20) PetState.Idle else null
-            is PetState.SeekingWater -> if (ticksInState > 20) PetState.Idle else null
-            else -> null
-        }
+    /** Alguém vem montar: fica parado em pé até ele chegar (o Arcturus segura o cavalo com `setWalkTimeOut`). */
+    fun holdForRider() {
+        if (activity == Activity.SLEEP || activity == Activity.RIDDEN) return
+        mode = Mode.FREE
+        pose("std", MOUNT_HOLD_TICKS)
     }
 
-    private fun transitionTo(newState: PetState): List<PetAction> {
-        val actions = mutableListOf<PetAction>()
+    /** Alguém montou: larga o que estava fazendo. */
+    fun onMounted() {
+        becomeIdle()
+        mode = Mode.FREE
+        if (pet.walking) pet.stopWalking()
+        pet.setPosture(null)
+        activity = Activity.RIDDEN
+    }
 
-        // Exit current state
-        when (state) {
-            is PetState.Sleeping -> actions += PetAction.WakeUp
-            is PetState.PerformingTrick -> {
-                val trick = (state as PetState.PerformingTrick).trick
-                if (trick.statusKey.isNotEmpty()) actions += PetAction.RemoveStatus(trick.statusKey)
+    fun onDismounted() {
+        if (activity == Activity.RIDDEN) becomeIdle()
+    }
+
+    /** Necessidades a cada [DECAY_TICKS]: acordado gasta, dormindo recupera energia. */
+    private fun decayNeeds() {
+        if (activity == Activity.SLEEP) {
+            val inNest = pet.standingOn(InteractionType.PET_NEST)
+            val gain = (data.maxEnergy * (if (inNest) 10 else 5) / 100).coerceAtLeast(1)
+            // faminto não recupera além de 1/4: fica fraco
+            val cap = if (isStarving) data.maxEnergy / 4 else data.maxEnergy
+            if (data.energy < cap) data.energy = (data.energy + gain).coerceAtMost(cap)
+            if (Random.nextInt(2) == 0) needs(hunger = 1, thirst = 1)
+            return
+        }
+
+        needs(hunger = 1, thirst = 1)
+        if (activity == Activity.ROAM || mode == Mode.FOLLOW) data.energy = (data.energy - 1).coerceAtLeast(0)
+
+        val unhappy = data.hunger >= HUNGRY || data.thirst >= THIRSTY
+        if (unhappy || Random.nextInt(4) == 0) changeHappiness(-1)
+    }
+
+    private fun needs(hunger: Int, thirst: Int) {
+        data.hunger = (data.hunger + hunger).coerceIn(0, PetLevel.MAX_NEED)
+        data.thirst = (data.thirst + thirst).coerceIn(0, PetLevel.MAX_NEED)
+    }
+
+    private fun changeHappiness(delta: Int) {
+        data.happiness = (data.happiness + delta).coerceIn(0, PetLevel.MAX_HAPPINESS)
+    }
+
+    /** Parado ou passeando: escolhe o próximo comportamento pela prioridade das necessidades. */
+    private fun decide() {
+        // faminto come antes de qualquer coisa; sem comida na sala, dorme (fraco e triste)
+        if (isStarving && searchCooldown == 0 && goToItem(InteractionType.PET_FOOD, Activity.EAT)) return
+        if (isTired || isStarving) {
+            goSleep()
+            return
+        }
+        if (mode == Mode.FREE && searchCooldown == 0) {
+            if (data.thirst >= THIRSTY && goToItem(InteractionType.PET_DRINK, Activity.DRINK)) {
+                say(PetVocals.Category.THIRSTY)
+                return
+            }
+            if (data.hunger >= HUNGRY && goToItem(InteractionType.PET_FOOD, Activity.EAT)) {
+                say(PetVocals.Category.HUNGRY)
+                return
+            }
+            if (data.hunger >= HUNGRY || data.thirst >= THIRSTY) searchCooldown = DECAY_TICKS
+        }
+        if (activity != Activity.IDLE || --ticksLeft > 0) return
+
+        val roll = Random.nextInt(100)
+        when {
+            mode != Mode.FREE -> idleGesture()
+            roll < 55 -> roam()
+            roll < 65 && data.energy > data.maxEnergy / 2 && goToItem(InteractionType.PET_TOY, Activity.PLAY) -> {}
+            roll < 80 && PetAssets.idlePostures(data.type).isNotEmpty() ->
+                pose(PetAssets.idlePostures(data.type).random(), Random.nextInt(8, 20))
+            else -> idleGesture()
+        }
+        if (activity == Activity.IDLE) ticksLeft = randomIdle()
+    }
+
+    private fun idleGesture() {
+        val talk = Random.nextInt(IDLE_TALK_CHANCE) == 0
+        when {
+            data.happiness >= 70 -> {
+                pet.gesture("sml")
+                if (talk) say(PetVocals.Category.GENERIC_HAPPY)
             }
 
-            is PetState.Begging -> actions += PetAction.RemoveStatus("beg")
+            data.happiness < 30 || isStarving -> {
+                pet.gesture("sad")
+                if (talk) say(PetVocals.Category.GENERIC_SAD)
+            }
+
+            talk -> say(PetVocals.Category.GENERIC_NEUTRAL)
+        }
+        ticksLeft = randomIdle()
+    }
+
+    private fun roam() {
+        val target = randomFreeTile() ?: return
+        walk(target.x, target.y)
+        activity = Activity.ROAM
+    }
+
+    private fun walk(x: Int, y: Int, item: RoomItem? = null) {
+        pet.walkTo(x, y, item)
+        walkGrace = WALK_GRACE_TICKS
+    }
+
+    /** Saindo da atividade atual: o brinquedo interrompido no meio da brincadeira volta ao estado parado. */
+    private fun leaveActivity() {
+        if (activity != Activity.PLAY) return
+        room.itemManager.items[targetItemId]
+            ?.takeIf { it.furnishing.interactionType == InteractionType.PET_TOY && it.furnishing.interactionModesCount > 1 }
+            ?.let { pet.setItemState(it, "0") }
+    }
+
+    private fun becomeIdle() {
+        leaveActivity()
+        activity = Activity.IDLE
+        ticksLeft = randomIdle()
+        targetItemId = 0
+        targetActivity = Activity.IDLE
+    }
+
+    // endregion
+
+    // region Necessidades e mobis
+
+    /** Vai até o mobi mais próximo do tipo; o [ovh.rwx.habbo.game.item.interactors.PetItemInteractor] avisa a chegada. */
+    private fun goToItem(type: InteractionType, then: Activity): Boolean {
+        val item = nearestItem(type) { usable(it, type) } ?: return false
+        leaveActivity()
+        targetItemId = item.id
+        targetActivity = then
+        activity = Activity.GO_TO_ITEM
+        // ninho: anda até ele e sobe ao chegar; o resto: para ao lado e o interactor avisa a chegada
+        walk(item.position.x, item.position.y, item.takeIf { type != InteractionType.PET_NEST })
+        return true
+    }
+
+    private fun usable(item: RoomItem, type: InteractionType): Boolean = when (type) {
+        InteractionType.PET_DRINK -> !isEmptyBowl(item)
+        else -> true
+    }
+
+    private fun nearestItem(type: InteractionType, filter: (RoomItem) -> Boolean = { true }): RoomItem? {
+        val pos = pet.currentVector3
+        return room.itemManager.items.values.asSequence()
+            .filter { it.furnishing.interactionType == type && filter(it) }
+            .minByOrNull { abs(it.position.x - pos.x) + abs(it.position.y - pos.y) }
+    }
+
+    /** Chegou ao lado do mobi pedido (chamado pelo interactor quando a caminhada termina). */
+    fun onReachedItem(item: RoomItem) {
+        if (activity != Activity.GO_TO_ITEM || item.id != targetItemId) return
+        val pos = pet.currentVector3
+        val near = item.affectedTiles.any { abs(it.x - pos.x) <= 1 && abs(it.y - pos.y) <= 1 }
+        if (!near) {
+            becomeIdle()
+            return
+        }
+
+        pet.face(item.position.x, item.position.y)
+        when (targetActivity) {
+            Activity.EAT -> startTimed(Activity.EAT, "eat", EAT_TICKS)
+            Activity.DRINK -> if (isEmptyBowl(item)) becomeIdle() else startTimed(Activity.DRINK, "eat", DRINK_TICKS)
+            Activity.PLAY -> {
+                startTimed(Activity.PLAY, "pla", PLAY_TICKS)
+                say(PetVocals.Category.PLAYING)
+                if (item.furnishing.interactionModesCount > 1) pet.setItemState(item, "1")
+            }
+
+            else -> becomeIdle()
+        }
+    }
+
+    /** A caminhada acabou sem o interactor chamar (ninho, dono, bola, caminho bloqueado). */
+    private fun arrivedWithoutTrigger() {
+        when {
+            activity == Activity.GO_TO_OWNER -> {
+                pet.ownerInRoom()?.let { pet.face(it.currentVector3.x, it.currentVector3.y) }
+                pose("sit", 10)
+            }
+
+            targetActivity == Activity.SLEEP -> {
+                room.itemManager.items[targetItemId]?.takeIf { it.furnishing.interactionType == InteractionType.PET_NEST }
+                    ?.let { pet.stepOnto(it) }
+                startSleep()
+            }
+
+            else -> becomeIdle()
+        }
+    }
+
+    private fun startTimed(newActivity: Activity, posture: String, ticks: Int) {
+        if (activity != newActivity) leaveActivity()
+        activity = newActivity
+        ticksLeft = ticks
+        pet.setPosture(posture)
+    }
+
+    private fun finishTimedActivity() {
+        val item = room.itemManager.items[targetItemId]
+        when (activity) {
+            Activity.EAT -> item?.let { eat(it) }
+            Activity.DRINK -> item?.let { drink(it) }
+            Activity.PLAY -> {
+                changeHappiness(10)
+                data.energy = (data.energy - data.maxEnergy * 5 / 100).coerceAtLeast(0)
+                if (item != null && item.furnishing.interactionModesCount > 1) pet.setItemState(item, "0")
+                pet.gesture("joy", "sml")
+            }
+
             else -> {}
         }
+        pet.setPosture(null)
+        becomeIdle()
+    }
 
-        state = newState
-        ticksInState = 0
+    /** Uma porção: a comida tem `interaction_modes_count` porções (estado = porções comidas) e some ao acabar. */
+    private fun eat(item: RoomItem) {
+        data.hunger = (data.hunger - FOOD_NUTRITION).coerceAtLeast(0)
+        if (!isStarving) data.energy = (data.energy + data.maxEnergy * 15 / 100).coerceAtMost(data.maxEnergy)
+        changeHappiness(5)
+        pet.gesture("sml")
+        say(PetVocals.Category.EATING)
+        PetAchievements.onPetFed(data)
 
-        // Enter new state
-        when (newState) {
-            is PetState.Sleeping -> actions += PetAction.Sleep
-            is PetState.Begging -> {
-                actions += PetAction.SetStatus("beg")
-                actions += PetAction.Say("*begs*")
+        val portions = item.furnishing.interactionModesCount.coerceAtLeast(1)
+        val eaten = (item.extraData.toIntOrNull() ?: 0) + 1
+        if (eaten >= portions) pet.consumeItem(item) else pet.setItemState(item, eaten.toString())
+    }
+
+    /** Água: o pote com vários estados esvazia um nível por gole (o dono enche de novo); o de um estado não acaba. */
+    private fun drink(item: RoomItem) {
+        data.thirst = (data.thirst - WATER_NUTRITION).coerceAtLeast(0)
+        say(PetVocals.Category.DRINKING)
+        data.energy = (data.energy + data.maxEnergy * 5 / 100).coerceAtMost(data.maxEnergy)
+        changeHappiness(3)
+
+        val levels = item.furnishing.interactionModesCount
+        if (levels > 1) {
+            val level = ((item.extraData.toIntOrNull() ?: 0) + 1).coerceAtMost(levels - 1)
+            pet.setItemState(item, level.toString())
+        }
+    }
+
+    private fun isEmptyBowl(item: RoomItem): Boolean {
+        val levels = item.furnishing.interactionModesCount
+        return levels > 1 && (item.extraData.toIntOrNull() ?: 0) >= levels - 1
+    }
+
+    // endregion
+
+    // region Sono
+
+    private fun goSleep() {
+        if (activity == Activity.SLEEP) return
+        if (!(activity == Activity.GO_TO_ITEM && targetActivity == Activity.SLEEP)) {
+            if (!pet.standingOn(InteractionType.PET_NEST) && goToItem(InteractionType.PET_NEST, Activity.SLEEP)) return
+        }
+        startSleep()
+    }
+
+    private fun startSleep() {
+        leaveActivity()
+        say(if (isStarving) PetVocals.Category.HUNGRY else PetVocals.Category.SLEEPING)
+        activity = Activity.SLEEP
+        targetItemId = 0
+        targetActivity = Activity.IDLE
+        pet.setPosture(PetAssets.sleepPosture(data.type))
+    }
+
+    /** Acorda descansado; faminto, só acorda quando aparece comida na sala (conferido a cada [DECAY_TICKS]). */
+    private fun tickSleep() {
+        if (isStarving) {
+            if (decayCounter == 0 && nearestItem(InteractionType.PET_FOOD) != null) wakeUp()
+        } else if (data.energy >= data.maxEnergy * 90 / 100) {
+            wakeUp()
+        }
+    }
+
+    private fun wakeUp() {
+        pet.setPosture(null)
+        becomeIdle()
+    }
+
+    // endregion
+
+    // region Seguir o dono
+
+    private fun tickFollow() {
+        val owner = pet.ownerInRoom() ?: run {
+            mode = Mode.FREE
+            return
+        }
+        if (walkGrace > 0 || pet.walking || activity == Activity.POSE) return
+
+        val target = followTarget(owner) ?: return
+        val pos = pet.currentVector3
+        if (pos.x == target.x && pos.y == target.y) return
+        if (abs(pos.x - owner.currentVector3.x) <= 1 && abs(pos.y - owner.currentVector3.y) <= 1 && followSide == 0) return
+
+        becomeIdle()
+        walk(target.x, target.y)
+    }
+
+    /** Atrás do dono, ou ao lado esquerdo/direito dele (relativo para onde ele olha). */
+    private fun followTarget(owner: RoomUser): Vector2? {
+        val rotation = when (followSide) {
+            -1 -> (owner.bodyRotation + 6) % 8
+            1 -> (owner.bodyRotation + 2) % 8
+            else -> (owner.bodyRotation + 4) % 8
+        }
+        val tile = neighbour(owner.currentVector3.vector2, rotation)
+        return tile.takeIf { !room.roomGamemap.isBlocked(it, ignoreUsers = false) } ?: owner.currentVector3.vector2
+    }
+
+    // endregion
+
+    // region Comandos
+
+    /**
+     * Comando do dono pelo chat ("<nome> <comando>"). Desobedece se não aprendeu, se está dormindo, cansado, com fome
+     * ou com sede, ou se perder no sorteio de obediência (cresce com nível e felicidade).
+     */
+    fun handleCommand(command: PetCommand, owner: RoomUser) {
+        if (!command.availableFor(data.type)) return
+        if (data.level < command.levelRequired) {
+            pet.gesture("puz", "que", "sad")
+            say(PetVocals.Category.UNKNOWN_COMMAND)
+            return
+        }
+        if (activity == Activity.SLEEP && command != PetCommand.FREE) {
+            say(PetVocals.Category.SLEEPING)
+            return
+        }
+
+        val tooTired = data.energy < command.energyCost
+        val hungry = data.hunger >= HUNGRY
+        val thirsty = data.thirst >= THIRSTY
+        if (tooTired || hungry || thirsty || Random.nextDouble() > obedienceChance()) {
+            when {
+                tooTired -> say(PetVocals.Category.TIRED)
+                hungry -> say(PetVocals.Category.HUNGRY)
+                thirsty -> say(PetVocals.Category.THIRSTY)
+                else -> say(PetVocals.Category.DISOBEY)
+            }
+            if (tooTired || hungry || thirsty) pet.gesture("sad") else pet.gesture("agr", "thr", "sad")
+            return
+        }
+
+        if (!perform(command, owner)) {
+            pet.gesture("puz", "que", "sad")
+            say(PetVocals.Category.UNKNOWN_COMMAND)
+            return
+        }
+
+        data.energy = (data.energy - command.energyCost).coerceAtLeast(0)
+        if (command.experience > 0) pet.addExperience(command.experience)
+    }
+
+    /** Fala por conta própria, exceto depois do comando "cala" (o "fala" ainda funciona, como no habboxwiki). */
+    private fun say(category: PetVocals.Category) {
+        if (!silent) pet.speak(category)
+    }
+
+    private fun obedienceChance(): Double = (0.55 + data.level * 0.02 + data.happiness * 0.002).coerceAtMost(0.98)
+
+    /** Executa o comando; `false` = não dá para cumprir agora (sem pote, sem ninho, sem bola…). */
+    private fun perform(command: PetCommand, owner: RoomUser): Boolean {
+        when (command) {
+            PetCommand.FREE -> {
+                mode = Mode.FREE
+                silent = false
+                if (activity == Activity.SLEEP) wakeUp() else stopAndStand()
             }
 
-            is PetState.Idle -> {
-                nextIdleDuration = randomIdleDuration()
-                actions += PetAction.RemoveStatus("mv")
+            PetCommand.STAND -> stopAndStand()
+            PetCommand.SPEAK -> {
+                if (silent) return false
+                pose("spk", COMMAND_POSE_TICKS)
+                // "fala: o mascote fala (balão) na hora" (habboxwiki)
+                pet.speak(
+                    if (data.happiness >= 70) PetVocals.Category.GENERIC_HAPPY else PetVocals.Category.GENERIC_NEUTRAL
+                )
             }
 
-            is PetState.Roaming -> nextRoamDuration = randomRoamDuration()
-            else -> {}
-        }
-
-        return actions
-    }
-
-    private fun executeState(): List<PetAction> = when (state) {
-        is PetState.Roaming -> executeRoaming()
-        is PetState.PerformingTrick -> executeTrick()
-        is PetState.FollowingOwner -> executeFollow()
-        is PetState.SeekingFood -> executeSeekItem("pet_food")
-        is PetState.SeekingWater -> executeSeekItem("pet_water")
-        else -> emptyList()
-    }
-
-    private fun executeRoaming(): List<PetAction> {
-        if (roomPet.walking) return emptyList()
-
-        // Pick a random walkable tile
-        findRandomWalkableTile()?.let { tile ->
-            return listOf(PetAction.MoveTo(tile.x, tile.y))
-        }
-
-        return emptyList()
-    }
-
-    private fun executeTrick(): List<PetAction> {
-        val performing = state as PetState.PerformingTrick
-        val remaining = performing.ticksRemaining - 1
-
-        if (remaining <= 0) {
-            val actions = mutableListOf<PetAction>()
-            if (performing.trick.statusKey.isNotEmpty()) {
-                actions += PetAction.RemoveStatus(performing.trick.statusKey)
+            PetCommand.PLAY -> if (!goToItem(InteractionType.PET_TOY, Activity.PLAY)) pose("pla", 10)
+            PetCommand.SILENT -> {
+                say(PetVocals.Category.MUTED)
+                silent = true
             }
-            actions += PetAction.GainExperience(performing.trick.experienceReward)
-            state = PetState.Idle
-            ticksInState = 0
-            nextIdleDuration = randomIdleDuration()
-            return actions
-        }
+            PetCommand.HERE -> {
+                mode = Mode.FREE
+                val front = frontOf(owner) ?: return false
+                stopAndStand()
+                activity = Activity.GO_TO_OWNER
+                walk(front.x, front.y)
+            }
 
-        state = PetState.PerformingTrick(performing.trick, remaining)
-        return emptyList()
-    }
+            PetCommand.STAY -> {
+                mode = Mode.STAY
+                stopAndStand()
+            }
 
-    private fun executeFollow(): List<PetAction> {
-        val following = state as PetState.FollowingOwner
-        val owner = roomPet.room.userManager.entities[following.ownerVirtualId] ?: run {
-            state = PetState.Idle
-            ticksInState = 0
-            return emptyList()
-        }
-
-        if (roomPet.walking) return emptyList()
-
-        val dist = roomPet.room.roomGamemap.tileDistance(
-            roomPet.currentVector3.x, roomPet.currentVector3.y,
-            owner.currentVector3.x, owner.currentVector3.y
-        )
-
-        if (dist > 2) {
-            return listOf(PetAction.MoveTo(owner.currentVector3.x, owner.currentVector3.y))
-        }
-
-        return emptyList()
-    }
-
-    private fun executeSeekItem(@Suppress("UNUSED_PARAMETER") itemType: String): List<PetAction> {
-        // For now, just roam — item interaction will be added when pet food items are implemented
-        if (roomPet.walking) return emptyList()
-
-        findRandomWalkableTile()?.let { tile ->
-            return listOf(PetAction.MoveTo(tile.x, tile.y))
-        }
-
-        return emptyList()
-    }
-
-    // --- External event handlers ---
-
-    fun handleCommand(trick: PetTrick): List<PetAction> {
-        if (state is PetState.Sleeping) return listOf(PetAction.Say("ZzzZzz..."))
-        if (petData.energy < trick.energyCost) return listOf(PetAction.Say("*yawns*"))
-        if (petData.level < trick.levelRequired) return listOf(PetAction.Say("*tilts head*"))
-
-        val actions = mutableListOf<PetAction>()
-
-        // Exit current state cleanly
-        actions += transitionTo(
-            when (trick) {
-            PetTrick.FREE, PetTrick.STAND -> PetState.Idle
-            PetTrick.FOLLOW -> {
-                val owner = roomPet.room.userManager.entities.values.filterIsInstance<RoomUser>().find {
-                    it.habboSession.userInformation.id == petData.userId
+            PetCommand.FOLLOW, PetCommand.FOLLOW_LEFT, PetCommand.FOLLOW_RIGHT -> {
+                mode = Mode.FOLLOW
+                followSide = when (command) {
+                    PetCommand.FOLLOW_LEFT -> -1
+                    PetCommand.FOLLOW_RIGHT -> 1
+                    else -> 0
                 }
-                if (owner != null) PetState.FollowingOwner(owner.virtualID) else PetState.Idle
+                stopAndStand()
             }
 
-            else -> PetState.PerformingTrick(trick, trick.durationTicks)
-        })
+            PetCommand.NEST -> {
+                val nest = nearestItem(InteractionType.PET_NEST) ?: return false
+                stopAndStand()
+                targetItemId = nest.id
+                targetActivity = Activity.SLEEP
+                activity = Activity.GO_TO_ITEM
+                walk(nest.position.x, nest.position.y)
+            }
 
-        petData.energy = (petData.energy - trick.energyCost).coerceAtLeast(0)
+            PetCommand.DRINK -> {
+                stopAndStand()
+                if (!goToItem(InteractionType.PET_DRINK, Activity.DRINK)) return false
+            }
 
-        if (trick.statusKey.isNotEmpty()) {
-            actions += PetAction.SetStatus(trick.statusKey)
+            PetCommand.PLAY_FOOTBALL -> {
+                // a bola de futebol não tem interactor próprio (o "football" do banco não é um InteractionType)
+                val pos = pet.currentVector3
+                val ball = room.itemManager.items.values
+                    .filter { it.itemName.startsWith("fball_ball") }
+                    .minByOrNull { abs(it.position.x - pos.x) + abs(it.position.y - pos.y) } ?: return false
+                stopAndStand()
+                activity = Activity.ROAM
+                walk(ball.position.x, ball.position.y)
+            }
+
+            // poses simples (sentar, deitar, pedir, fingir de morto, pular, dançar, coaxar, soprar fogo…)
+            else -> pose(command.postureFor(data.type) ?: return false, COMMAND_POSE_TICKS)
         }
-
-        if (trick == PetTrick.SPEAK) {
-            actions += PetAction.Say("*bark bark!*")
-        }
-
-        // Success chance based on happiness
-        val successChance = 0.5 + (petData.happiness / 200.0)
-        if (Math.random() > successChance) {
-            actions += PetAction.Say("*ignores*")
-            state = PetState.Idle
-            ticksInState = 0
-            return actions
-        }
-
-        return actions
+        return true
     }
 
-    fun handleScratch(): List<PetAction> {
-        petData.happiness = (petData.happiness + 10).coerceAtMost(PetLevel.MAX_HAPPINESS)
-
-        val actions = mutableListOf<PetAction>()
-        actions += PetAction.Say("*purrs*")
-        actions += PetAction.GainExperience(10)
-
-        return actions
+    /**
+     * Interrompe a caminhada antes da pose. Fica parado ANTES do stopWalking: o stopWalking dispara o interactor do mobi
+     * alvo, e o [onReachedItem] ignora a chegada quando a atividade já não é ir até o mobi.
+     */
+    private fun pose(posture: String, ticks: Int) {
+        becomeIdle()
+        if (pet.walking) pet.stopWalking()
+        startTimed(Activity.POSE, posture, ticks)
     }
 
-    // --- Helpers ---
+    private fun stopAndStand() {
+        becomeIdle()
+        if (pet.walking) pet.stopWalking()
+        pet.setPosture(null)
+    }
 
-    private fun findRandomWalkableTile(): Vector2? {
-        val gamemap = roomPet.room.roomGamemap
-        val model = roomPet.room.roomModel
+    /** Ladrilho livre à frente do dono, ou o primeiro livre em volta dele. */
+    private fun frontOf(owner: RoomUser): Vector2? {
+        val center = owner.currentVector3.vector2
+        return (0..7).asSequence()
+            .map { neighbour(center, (owner.bodyRotation + it) % 8) }
+            .firstOrNull { !room.roomGamemap.isBlocked(it) }
+    }
 
+    private fun neighbour(center: Vector2, rotation: Int): Vector2 {
+        val (dx, dy) = Direction.fromCode(rotation).getOffset()
+        return Vector2(center.x + dx, center.y + dy)
+    }
+
+    /** Carinho: fica feliz (a XP vem do [RoomPet.addExperience] no handler). */
+    fun onScratched() {
+        changeHappiness(SCRATCH_HAPPINESS)
+        if (activity != Activity.SLEEP) pet.gesture("sml")
+    }
+
+    // endregion
+
+    private fun randomFreeTile(): Vector2? {
+        val model = room.roomModel
+        val pos = pet.currentVector3
         repeat(10) {
-            val x = (0 until model.mapSizeX).random()
-            val y = (0 until model.mapSizeY).random()
+            val x = (pos.x + Random.nextInt(-ROAM_RADIUS, ROAM_RADIUS + 1)).coerceIn(0, model.mapSizeX - 1)
+            val y = (pos.y + Random.nextInt(-ROAM_RADIUS, ROAM_RADIUS + 1)).coerceIn(0, model.mapSizeY - 1)
             val vec = Vector2(x, y)
-
-            if (!gamemap.isBlocked(vec, ignoreUsers = true)) return vec
+            if ((x != pos.x || y != pos.y) && !room.roomGamemap.isBlocked(vec) && vec != model.doorVector3.vector2) return vec
         }
-
         return null
     }
 
+    // region Handoff
+
+    internal fun captureHandoff(): PetAiSnapshot = PetAiSnapshot(
+        state = activity.name,
+        mode = mode.name,
+        ticksLeft = ticksLeft,
+        followSide = followSide,
+        silent = silent,
+        searchCooldown = searchCooldown,
+        decayCounter = decayCounter,
+        saveCounter = saveCounter,
+        targetItemId = targetItemId,
+        targetActivity = targetActivity.name,
+        riderVirtualId = pet.rider?.virtualID ?: 0,
+    )
+
+    /** Payload da JVM antiga com estados que não existem mais: volta parado e livre. */
+    internal fun restoreHandoff(snapshot: PetAiSnapshot) {
+        activity = Activity.entries.firstOrNull { it.name == snapshot.state } ?: Activity.IDLE
+        mode = Mode.entries.firstOrNull { it.name == snapshot.mode } ?: Mode.FREE
+        ticksLeft = snapshot.ticksLeft.takeIf { it > 0 } ?: randomIdle()
+        followSide = snapshot.followSide.coerceIn(-1, 1)
+        searchCooldown = snapshot.searchCooldown.coerceAtLeast(0)
+        decayCounter = snapshot.decayCounter
+        saveCounter = snapshot.saveCounter.coerceAtLeast(0)
+        targetItemId = snapshot.targetItemId
+        targetActivity = Activity.entries.firstOrNull { it.name == snapshot.targetActivity } ?: Activity.IDLE
+        silent = snapshot.silent
+        // a caminhada em curso é retomada pelo resumeHandoffWalk; ao terminar, o tick trata a chegada
+    }
+
+    // endregion
+
     companion object {
-        private fun randomIdleDuration() = (6..20).random()
-        private fun randomRoamDuration() = (4..12).random()
+        /** Necessidades mudam a cada 30 s (60 ticks de 500 ms): fome e sede chegam a 100 em ~50 min acordado. */
+        const val DECAY_TICKS = 60
+
+        /** Grava o mascote no banco a cada minuto (write-behind) além do recolher/descarregar a sala. */
+        const val SAVE_TICKS = 120
+
+        const val HUNGRY = 60
+        const val THIRSTY = 60
+        const val STARVING = 90
+        const val TIRED_PERCENT = 10
+
+        const val FOOD_NUTRITION = 40
+        const val WATER_NUTRITION = 50
+        const val SCRATCH_HAPPINESS = 10
+
+        const val EAT_TICKS = 8
+        const val DRINK_TICKS = 6
+        const val PLAY_TICKS = 10
+        /** Pose de comando dura 3 s e o mascote volta a fazer o que quer (issue 2490 do Morningstar, sobre o oficial). */
+        const val COMMAND_POSE_TICKS = 6
+        const val ROAM_RADIUS = 5
+        const val WALK_GRACE_TICKS = 2
+
+        /** Quanto o cavalo espera parado o cavaleiro chegar (igual à espera do [HorseRiding]). */
+        const val MOUNT_HOLD_TICKS = 60
+
+        /** Parado, 1 em N vezes o mascote comenta como está (só tipos com falas no gamedata). */
+        const val IDLE_TALK_CHANCE = 4
+
+        /** Energia gasta por [DECAY_TICKS] com alguém montado (% da máxima): ~25 min até cansar de vez. */
+        const val RIDING_ENERGY_PERCENT = 2
+
+        private fun randomIdle() = Random.nextInt(6, 20)
     }
 }

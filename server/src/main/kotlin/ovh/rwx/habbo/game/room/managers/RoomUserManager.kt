@@ -30,6 +30,7 @@ import ovh.rwx.habbo.communication.outgoing.misc.MiscGenericErrorResponse
 import ovh.rwx.habbo.communication.outgoing.room.RoomRightLevelData
 import ovh.rwx.habbo.database.pet.PetDao
 import ovh.rwx.habbo.database.room.RoomDao
+import ovh.rwx.habbo.game.pet.HorseRiding
 import ovh.rwx.habbo.game.pet.PetData
 import ovh.rwx.habbo.game.room.RightData
 import ovh.rwx.habbo.game.room.Room
@@ -150,6 +151,17 @@ class RoomUserManager(private val room: Room) {
         room.sendResponse(Outgoing.ROOM_USERS_STATUSES, OutgoingR63A.ROOM_USERS_STATUSES, listOf(roomPet))
     }
 
+    fun getPet(petId: Int): RoomPet? =
+        entities.values.firstOrNull { it is RoomPet && it.petData.id == petId } as RoomPet?
+
+    /** Tira o mascote da sala e devolve ao inventário do dono (no banco sempre; na sessão se ele estiver online). */
+    fun returnPetToOwner(roomPet: RoomPet) {
+        roomPet.petData.roomId = 0
+        removeEntity(roomPet, notifyClient = false, kickNotification = false)
+        HabboServer.habboSessionManager.getHabboSessionById(roomPet.petData.userId)
+            ?.habboInventory?.addPet(roomPet.petData)
+    }
+
     fun restoreUser(
         session: HabboSession,
         virtualId: Int,
@@ -230,6 +242,7 @@ class RoomUserManager(private val room: Room) {
             // Baús com auto-lock: trancam quando o dono sai do quarto
             HabboServer.habboGame.chestManager.onUserLeaveRoom(room, session)
             room.wiredVariableManager.onUserLeave(session.userInformation.id)
+            returnVisitingPets(session.userInformation.id)
             handleUserDisconnectionMessages(session, notifyClient, kickNotification)
             // só desvincula a sessão se esta é a entidade dela (ou o join ainda não a vinculou): remover uma duplicata
             // órfã não pode tirar da sessão a entidade certa
@@ -241,6 +254,13 @@ class RoomUserManager(private val room: Room) {
                 }
             }
         }
+
+        // montaria: quem sai montado desce; cavalo saindo derruba o cavaleiro
+        if (roomEntity is RoomUser) HorseRiding.dismount(roomEntity, removing = true)
+        if (roomEntity is RoomPet) roomEntity.rider?.let { HorseRiding.dismount(it) }
+
+        // mascote saindo (recolhido, dono saiu ou sala descarregando): grava posição e estado com o room_id atual
+        if (roomEntity is RoomPet && !room.roomData.virtual) roomEntity.save()
 
         // Remove do gamemap (se o usuário já foi adicionado)
         room.roomGamemap.removeRoomEntity(roomEntity, roomEntity.currentVector3.vector2)
@@ -254,6 +274,17 @@ class RoomUserManager(private val room: Room) {
             room.gameManager.onEntityLeaveRoom(roomEntity)
             room.addTask(UserPartRoomTask(roomEntity))
         }
+    }
+
+    /**
+     * O dono saiu de um quarto que não é dele: os mascotes que trouxe voltam ao inventário (artigo Pet Training, 2009:
+     * "When you leave a room, your pet is automatically placed back into your Inventory"). No próprio quarto ficam.
+     */
+    private fun returnVisitingPets(userId: Int) {
+        if (room.roomData.ownerId == userId) return
+        entities.values.filterIsInstance<RoomPet>()
+            .filter { it.petData.userId == userId }
+            .forEach { returnPetToOwner(it) }
     }
 
     private fun handleUserDisconnectionMessages(

@@ -83,7 +83,7 @@ object PetDao {
         db {
         update(
             """UPDATE `users_pets` SET 
-                `room_id` = :room_id, `experience` = :experience, `energy` = :energy,
+                `room_id` = :room_id, `race` = :race, `experience` = :experience, `energy` = :energy,
                 `happiness` = :happiness, `hunger` = :hunger, `thirst` = :thirst,
                 `respect` = :respect, `x` = :x, `y` = :y, `z` = :z, `rot` = :rot,
                 `extra_data` = :extra_data
@@ -91,6 +91,7 @@ object PetDao {
             mapOf(
                 "id" to pet.id,
                 "room_id" to if (pet.roomId == 0) null else pet.roomId,
+                "race" to pet.race,
                 "experience" to pet.experience,
                 "energy" to pet.energy,
                 "happiness" to pet.happiness,

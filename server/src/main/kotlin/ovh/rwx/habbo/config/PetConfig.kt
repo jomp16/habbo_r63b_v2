@@ -25,5 +25,14 @@ data class PetConfig(
     @param:JsonProperty("name_min_length")
     val nameMinLength: Int = 2,
     @param:JsonProperty("name_max_length")
-    val nameMaxLength: Int = 15
+    val nameMaxLength: Int = 15,
+    /** Teto de mascotes numa sala, de todos os donos (erro "sala cheia"). */
+    @param:JsonProperty("max_pets_per_room")
+    val maxPetsPerRoom: Int = 15,
+    /** Mascotes do mesmo dono no próprio quarto (FAQ da Sulake: "até cinco dos seus mascotes num quarto"). */
+    @param:JsonProperty("max_own_pets_per_room")
+    val maxOwnPetsPerRoom: Int = 5,
+    /** Visitando o quarto de outro usuário (artigo Pet Training, 2009: "um mascote por vez"). */
+    @param:JsonProperty("max_own_pets_visiting")
+    val maxOwnPetsVisiting: Int = 1
 )

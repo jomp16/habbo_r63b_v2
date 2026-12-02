@@ -48,6 +48,7 @@ import ovh.rwx.habbo.game.item.InteractionType
 import ovh.rwx.habbo.game.item.RoomGameKind
 import ovh.rwx.habbo.game.item.wired.variable.WiredVariable
 import ovh.rwx.habbo.game.item.wired.variable.WiredVariableValue
+import ovh.rwx.habbo.game.pet.HorseRiding
 import ovh.rwx.habbo.game.pet.PetData
 import ovh.rwx.habbo.game.item.wired.trigger.EmptyTriggerData
 import ovh.rwx.habbo.game.item.wired.trigger.PeriodicTriggerData
@@ -198,7 +199,8 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
         // Leituras de banco independentes em paralelo (antes eram 7 idas em série na thread do handler):
         // fase 1 = itens(+wired) ‖ variáveis da sala ‖ bans ‖ pets; fase 2 = variáveis dos mobis (precisam dos ids dos itens)
         // Quarto virtual (stress test): nada a ler do banco — sem itens, variáveis, bans nem pets
-        val loadPets = roomData.allowPets && !roomData.virtual
+        // mesmo com "permitir mascotes" desligado: o dono pode pôr os seus no próprio quarto (só visitas são barradas)
+        val loadPets = !roomData.virtual
         val loaded = if (roomData.virtual) RoomInitialData.EMPTY else runBlocking(Dispatchers.IO) {
             val itemsJob = async { itemManager.loadItems() }
             val roomVarsJob = async { wiredVariableManager.fetchRoomVariables() }
@@ -260,6 +262,9 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
         resetCounters()
         initialize()
         roomGamemap.clearEntities()
+        // os mascotes carregados pelo initialize() já são entidades da sala: voltam ao gamemap (colisão e caminhada)
+        userManager.entities.values.filterIsInstance<RoomPet>()
+            .forEach { roomGamemap.addRoomEntity(it, it.currentVector3.vector2) }
 
         launchLoopJob()
     }
@@ -305,6 +310,15 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
             .onFailure { log.warn("Handoff: failed to restore games of room {}", roomData.id, it) }
         runCatching { tradeManager.restoreHandoff(snapshot.trades) }
             .onFailure { log.warn("Handoff: failed to restore trades of room {}", roomData.id, it) }
+        // montaria: o cavaleiro (usuário) só existe agora; o cavalo guardou o virtualId dele
+        runCatching {
+            snapshot.pets.forEach { info ->
+                val riderVid = info.ai?.riderVirtualId?.takeIf { it > 0 } ?: return@forEach
+                val pet = userManager.getPet(info.petId) ?: return@forEach
+                val rider = entities[riderVid] as? RoomUser ?: return@forEach
+                HorseRiding.relink(rider, pet)
+            }
+        }.onFailure { log.warn("Handoff: failed to restore riders of room {}", roomData.id, it) }
         RoomTaskHandoff.restore(this, snapshot.tasks).forEach { addTask(it) }
 
         launchLoopJob()

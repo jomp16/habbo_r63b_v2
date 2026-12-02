@@ -161,6 +161,23 @@ A new client variable that points at a production endpoint the client WRITES to 
 - Don't bypass the per-session throttle on wired handlers.
 - Execution order, sources, Wired 2.0 variables and DAO rules: read `AGENTS_WIRED.md` before touching wired code.
 
+## Pets (`game/pet/`, `RoomPet`)
+
+- Rules follow Sulake's 2009 "Pet Training" article + pet FAQ: obeyed command = XP (`PET_EXPERIENCE` star) + energy
+  cost; tired/hungry/thirsty pets disobey; obedience grows with level; food has `interaction_modes_count` portions
+  (state = portions eaten, removed when empty); water bowls with >1 state empty per sip and the owner refills them
+  (double-click); starving pets sleep and only wake for food; pets leave with the owner from rooms that aren't his.
+- `PetAI` runs on the room thread each 500 ms tick and calls `RoomPet` directly. `moveTo` only queues a
+  `UserMoveTask`: after asking to walk, wait (`walkGrace`) before treating "not walking" as arrival. Pet furni
+  (`pet_food`/`pet_drink`/`pet_toy`/`pet_nest`, `PetItemInteractor`) report arrival via `onTrigger` with the `RoomPet`.
+- Training panel: the client asks `PET_COMMANDS` and its buttons speak `"<pet name> <pet.command.N text>"` in chat;
+  `PetCommandWords` reads `pet.command.*` from the hotel's `external.texts.txt` (fallback words in `PetCommand`).
+  Commands 0–17: command N unlocks at level N (sit at 1). A new pet type (horse, monster plant…) gets its own list in
+  `PetCommand.forType`.
+- Only send postures/gestures the pet asset has (`dog.swf`: postures `std sit lay beg ded jmp pla spk eat snf scr rdy
+  bnd`, gestures `gst` `sml sad agr puz joy crz eyb mis srp tng wav`; no `slp`/`drk`). Horse assets differ.
+- `PetInfo` is one date-branched `@Response` (figure string until 2011-08-17, stable since 2012-04-18).
+
 ## SnowStorm (Game2 / SnowWar)
 
 **Read `AGENTS_SNOWWAR.md` before touching any SnowWar code** (lifecycle, AS3-parity invariants, collisions, checksum

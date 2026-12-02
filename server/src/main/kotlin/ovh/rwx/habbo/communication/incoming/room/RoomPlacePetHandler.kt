@@ -24,10 +24,16 @@ import ovh.rwx.habbo.communication.Handler
 import ovh.rwx.habbo.communication.HandlerR63A
 import ovh.rwx.habbo.communication.incoming.Incoming
 import ovh.rwx.habbo.communication.incoming.IncomingR63A
+import ovh.rwx.habbo.HabboServer
 import ovh.rwx.habbo.communication.outgoing.Outgoing
+import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 import ovh.rwx.habbo.communication.outgoing.room.RoomPetErrorNotificationResponse.RoomPetErrorNotification
 import ovh.rwx.habbo.database.pet.PetDao
+import ovh.rwx.habbo.game.room.Room
+import ovh.rwx.habbo.game.room.user.RoomPet
 import ovh.rwx.habbo.game.user.HabboSession
+import ovh.rwx.habbo.util.Direction
+import ovh.rwx.habbo.util.Vector2
 
 @Suppress("unused", "UNUSED_PARAMETER")
 class RoomPlacePetHandler {
@@ -39,22 +45,59 @@ class RoomPlacePetHandler {
         val x = habboRequest.readInt()
         val y = habboRequest.readInt()
 
-        if (!room.roomData.allowPets && !room.userManager.hasRights(habboSession, ownerRight = true)) {
-            habboSession.sendHabboResponse(
-                Outgoing.ROOM_PET_ERROR_NOTIFICATION,
-                RoomPetErrorNotification.PETS_FORBIDDEN_IN_ROOM
-            )
+        val userId = habboSession.userInformation.id
+        val isRoomOwner = room.userManager.hasRights(habboSession, ownerRight = true)
+        if (!habboSession.habboInventory.pets.containsKey(petId)) return
+
+        val error = when {
+            !room.roomData.allowPets && !isRoomOwner -> RoomPetErrorNotification.PETS_FORBIDDEN_IN_ROOM
+            else -> {
+                val config = HabboServer.habboConfig.petConfig
+                val pets = room.userManager.entities.values.filterIsInstance<RoomPet>()
+                val own = pets.count { it.petData.userId == userId }
+                when {
+                    pets.size >= config.maxPetsPerRoom -> RoomPetErrorNotification.MAX_PETS
+                    own >= (if (room.roomData.ownerId == userId) config.maxOwnPetsPerRoom else config.maxOwnPetsVisiting) ->
+                        RoomPetErrorNotification.MAX_NUMBER_OF_OWN_PETS
+
+                    else -> null
+                }
+            }
+        }
+        if (error != null) {
+            habboSession.sendResponse(Outgoing.ROOM_PET_ERROR_NOTIFICATION, OutgoingR63A.ROOM_PET_ERROR_NOTIFICATION, error)
+            return
+        }
+
+        // o ladrilho escolhido; senão, como no artigo de 2009, um ladrilho livre na frente do dono
+        val requested = Vector2(x, y)
+        val tile = requested.takeIf { isFree(room, it) } ?: freeTileNear(room, habboSession.roomUser?.currentVector3?.vector2)
+        if (tile == null) {
+            val code = if (habboSession.roomUser == null) RoomPetErrorNotification.SELECTED_TILE_NOT_FREE_FOR_PET
+            else RoomPetErrorNotification.NO_FREE_TILES_FOR_PET
+            habboSession.sendResponse(Outgoing.ROOM_PET_ERROR_NOTIFICATION, OutgoingR63A.ROOM_PET_ERROR_NOTIFICATION, code)
             return
         }
 
         val petData = habboSession.habboInventory.removePet(petId) ?: return
 
         petData.roomId = room.roomData.id
-        petData.x = x
-        petData.y = y
-        petData.z = room.roomGamemap.getAbsoluteHeight(x, y)
+        petData.x = tile.x
+        petData.y = tile.y
+        petData.z = room.roomGamemap.getAbsoluteHeight(tile)
+        petData.rot = habboSession.roomUser?.currentVector3?.let { Direction.calculate(tile.x, tile.y, it.x, it.y) } ?: 2
         PetDao.savePet(petData)
 
         room.userManager.addPet(petData)
+    }
+
+    private fun isFree(room: Room, tile: Vector2): Boolean =
+        !room.roomGamemap.isBlocked(tile) && tile != room.roomModel.doorVector3.vector2
+
+    private fun freeTileNear(room: Room, center: Vector2?): Vector2? {
+        center ?: return null
+        return (0..7).asSequence()
+            .map { val (dx, dy) = Direction.fromCode(it).getOffset(); Vector2(center.x + dx, center.y + dy) }
+            .firstOrNull { isFree(room, it) }
     }
 }

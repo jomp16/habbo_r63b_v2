@@ -30,5 +30,7 @@ data class FurniXMLInfo(
         var canLayOn: Boolean = false,
         var wallFurni: Boolean = false,
         var customParams: String = "",
-        var offerId: Int = -1
+        var offerId: Int = -1,
+        /** `specialtype` do furnidata (13 shampoo, 14 penteado, 15 tintura de crina, 16 sela de mascote…). */
+        var specialType: Int = 0
 )

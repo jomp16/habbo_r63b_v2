@@ -21,11 +21,14 @@ package ovh.rwx.habbo.communication.outgoing.room
 
 import ovh.rwx.habbo.communication.HabboResponse
 import ovh.rwx.habbo.communication.Response
+import ovh.rwx.habbo.communication.ResponseR63A
 import ovh.rwx.habbo.communication.outgoing.Outgoing
+import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 
 @Suppress("unused", "UNUSED_PARAMETER")
 class RoomPetErrorNotificationResponse {
     @Response(Outgoing.ROOM_PET_ERROR_NOTIFICATION)
+    @ResponseR63A(OutgoingR63A.ROOM_PET_ERROR_NOTIFICATION)
     fun response(habboResponse: HabboResponse, roomPetErrorNotification: RoomPetErrorNotification) {
         habboResponse.apply {
             writeInt(roomPetErrorNotification.errorCode)

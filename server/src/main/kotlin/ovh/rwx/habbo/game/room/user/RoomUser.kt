@@ -29,8 +29,12 @@ import ovh.rwx.habbo.game.room.RoomChatMessageBubbles
 import ovh.rwx.habbo.game.room.RoomChatType
 import ovh.rwx.habbo.game.room.tasks.UserChatTask
 import ovh.rwx.habbo.game.user.HabboSession
+import ovh.rwx.habbo.util.Vector2
 import ovh.rwx.habbo.util.Vector3
 import java.util.*
+
+/** O cavaleiro fica 1 acima do cavalo (prior art: Arcturus/Morningstar `RoomUnitRidePet`, z do cavalo + 1). */
+const val RIDER_HEIGHT = 1.0
 
 class RoomUser(
     val habboSession: HabboSession,
@@ -50,7 +54,17 @@ class RoomUser(
     @Volatile
     var roomOpened: Boolean = true
 
+    /** Cavalo em que está montado ([ovh.rwx.habbo.game.pet.HorseRiding]); anda 1 acima do chão e o cavalo acompanha. */
+    var ridingPet: RoomPet? = null
+
+    override val stepHeightOffset: Double get() = if (ridingPet != null) RIDER_HEIGHT else 0.0
+
+    override fun onStepPlanned(step: Vector2) {
+        ridingPet?.followRider(step, bodyRotation)
+    }
+
     override fun onMovementStepCommitted() {
+        ridingPet?.commitRiderStep()
         HabboGame.instance?.achievementManager?.progress(habboSession, "ACH_LegDay", 1, accumulate = true)
         // Por dar uma volta pelo Hotel (primeiro passo em um quarto)
         HabboGame.instance?.achievementManager?.progress(habboSession, "ACH_Tutorial1", 1)
