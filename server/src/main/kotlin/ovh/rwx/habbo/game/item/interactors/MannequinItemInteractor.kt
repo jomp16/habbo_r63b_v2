@@ -19,17 +19,14 @@
 
 package ovh.rwx.habbo.game.item.interactors
 
-import ovh.rwx.habbo.communication.outgoing.Outgoing
-import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
-import ovh.rwx.habbo.communication.outgoing.room.RoomUpdateUserData
-import ovh.rwx.habbo.communication.outgoing.user.UserUpdateFigureData
 import ovh.rwx.habbo.game.item.InteractionType
 import ovh.rwx.habbo.game.item.ItemInteractor
 import ovh.rwx.habbo.game.item.room.RoomItem
+import ovh.rwx.habbo.game.item.stuff.MannequinData
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.user.RoomEntity
 import ovh.rwx.habbo.game.room.user.RoomUser
-import java.util.*
+import ovh.rwx.habbo.game.user.UserFigureChanger
 
 @Suppress("unused")
 class MannequinItemInteractor : ItemInteractor() {
@@ -39,50 +36,20 @@ class MannequinItemInteractor : ItemInteractor() {
         super.onTrigger(room, roomEntity, roomItem, hasRights, request)
 
         val roomUser = roomEntity as? RoomUser ?: return
-        val mannequinDataArray = roomItem.extraData.split(7.toChar())
-        val mannequinFigureArray = mannequinDataArray[1].split('.').toTypedArray()
-        val userFigureArray = roomUser.habboSession.userInformation.figure.split('.')
-        val figures = HashMap<String, String>()
+        val mannequin = MannequinData.parse(roomItem.extraData)
+        if (mannequin.figure.isBlank() || mannequin.gender.isBlank()) return
 
-        mannequinFigureArray.forEach { figure ->
-            val key = figure.split('-')[0]
+        val figures = LinkedHashMap<String, String>()
+        roomUser.habboSession.userInformation.figure.split('.')
+            .filter { it.isNotBlank() }
+            .forEach { part -> figures[part.substringBefore('-')] = part }
+        mannequin.figure.split('.')
+            .filter { it.isNotBlank() }
+            .forEach { part -> figures[part.substringBefore('-')] = part }
 
-            userFigureArray.forEach { figure1 ->
-                val key1 = figure1.split('-')[0]
-
-                if (key1 == key) figures[key] = figure
-                else if (!figures.containsKey(key1)) figures[key1] = figure1
-                else if (!figures.containsKey(key)) figures[key] = figure
-            }
+        val newFigure = figures.values.joinToString(".")
+        if (UserFigureChanger.change(roomUser.habboSession, newFigure, mannequin.gender) == UserFigureChanger.Result.CHANGED) {
+            roomUser.habboSession.habboMessenger.notifyFriends()
         }
-        val builder = StringBuilder()
-
-        figures.values.forEach { s -> builder.append(s).append('.') }
-
-        roomUser.habboSession.userInformation.figure =
-            builder.toString().substring(0, builder.toString().lastIndexOf('.'))
-        roomUser.habboSession.userInformation.gender = mannequinDataArray[0].uppercase(Locale.getDefault())
-
-        roomUser.habboSession.sendHabboResponse(
-            Outgoing.USER_UPDATE_FIGURE,
-            UserUpdateFigureData(
-                figure = roomUser.habboSession.userInformation.figure,
-                gender = roomUser.habboSession.userInformation.gender
-            )
-        )
-
-        room.sendResponse(
-            Outgoing.USER_UPDATE,
-            OutgoingR63A.USER_UPDATE,
-            RoomUpdateUserData(
-                virtualId = roomUser.virtualID,
-                figure = roomUser.habboSession.userInformation.figure,
-                gender = roomUser.habboSession.userInformation.gender,
-                motto = roomUser.habboSession.userInformation.motto,
-                achievementScore = roomUser.habboSession.userStats.achievementScore
-            )
-        )
-
-        roomUser.habboSession.habboMessenger.notifyFriends()
     }
 }

@@ -19,10 +19,12 @@
 
 package ovh.rwx.habbo.communication.incoming.room
 
+import ovh.rwx.habbo.HabboServer
 import ovh.rwx.habbo.communication.HabboRequest
 import ovh.rwx.habbo.communication.Handler
 import ovh.rwx.habbo.communication.incoming.Incoming
 import ovh.rwx.habbo.game.item.InteractionType
+import ovh.rwx.habbo.game.item.stuff.MannequinData
 import ovh.rwx.habbo.game.user.HabboSession
 import java.util.Locale.getDefault
 
@@ -30,24 +32,33 @@ import java.util.Locale.getDefault
 class RoomMannequinChangeFigureHandler {
     @Handler(Incoming.ROOM_MANNEQUIN_CHANGE_FIGURE)
     fun handle(habboSession: HabboSession, habboRequest: HabboRequest) {
-        if (habboSession.currentRoom == null || !habboSession.currentRoom!!.userManager.hasRights(habboSession)) return
+        val room = habboSession.currentRoom ?: return
+        if (!room.userManager.hasRights(habboSession)) return
         val itemId = habboRequest.readInt()
-        val roomItem = habboSession.currentRoom!!.itemManager.items[itemId] ?: return
+        val roomItem = room.itemManager.items[itemId] ?: return
 
         if (roomItem.furnishing.interactionType != InteractionType.MANNEQUIN) return
-        val split = roomItem.extraData.split(7.toChar()).toTypedArray()
 
-        split[0] = habboSession.userInformation.gender.lowercase(getDefault())
-        split[1] = ""
+        val userFigure = habboSession.userInformation.figure
+        val userGender = habboSession.userInformation.gender
+        if (!HabboServer.habboGame.figureManager.isValidFigure(userFigure, userGender, habboSession)) return
 
-        habboSession.userInformation.figure.split('.')
-                .filter { !it.contains("hr") && !it.contains("hd") && !it.contains("he") && !it.contains("ea") && !it.contains("ha") }
-                .forEach { split[1] = split[1] + it + '.' }
+        val outfitFigure = userFigure.split('.')
+            .filter { it.isNotBlank() && it.substringBefore('-').lowercase(getDefault()) !in HEAD_PARTS }
+            .joinToString(".")
+        if (outfitFigure.isBlank()) return
 
-        split[1] = split[1].substring(0, split[1].lastIndexOf('.'))
-
-        roomItem.extraData = split[0] + 7.toChar() + split[1] + 7.toChar() + split[2]
+        val current = MannequinData.parse(roomItem.extraData)
+        roomItem.extraData = MannequinData(
+            gender = userGender.lowercase(getDefault()),
+            figure = outfitFigure,
+            outfitName = current.outfitName,
+        ).toExtraData()
 
         roomItem.update(updateDb = true, updateClient = true)
+    }
+
+    companion object {
+        private val HEAD_PARTS = setOf("hr", "hd", "he", "ea", "ha")
     }
 }
