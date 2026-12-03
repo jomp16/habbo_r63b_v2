@@ -37,6 +37,9 @@ habbo-timeline "<QUERY>" [incoming|outgoing]
 > [!NOTE]
 > O binário Go substitui os scripts Python legados (`trace_timeline_full.py`), reduzindo o tempo de varredura de 1.330+ releases de ~5 minutos para **~8 segundos**.
 
+> [!CAUTION]
+> **NUNCA rode `habbo-timeline generate-headers`** — a varredura completa de headers trava a máquina. Use apenas consultas de um pacote por vez (`habbo-timeline "<QUERY>"`).
+
 ---
 
 ### Passo 2: Interpretar o Histórico Evolutivo

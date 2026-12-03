@@ -48,6 +48,7 @@ Playbook para localizar pacotes de rede do Habbo e comparar sua estrutura entre 
 3. **Cuidado com Hexadecimal**: Compiladores Flash exportam índices de array em hex (ex: `[0x0600] = 1536`,
    `[0x0101] = 257`). Ao buscar classes no ActionScript, use:
    `rg "\[(0x[0-9a-fA-F]+|\d+)\]\s*=\s*<Classe>;" <arquivo>`
+4. **NUNCA rode `habbo-timeline generate-headers` em lote**: trava a máquina inteira (já chegou a desmontar `/mnt/DADOS`). Para mapear um pacote novo entre releases, use o cache Sulek (`habboair-patcher/cache/flash-<release>.json`), `habbo-timeline <NomeSulek>` de um pacote só, ou propagação por MD5/call-site no `Habbo_codigo_completo.txt`.
 
 ### O Pipeline em 4 Passos
 
@@ -73,7 +74,7 @@ Playbook para localizar pacotes de rede do Habbo e comparar sua estrutura entre 
    rg "= _-.*\(param1:int, param2:int, param3:String\)" /mnt/DADOS/Downloads/Habbo/dumps_repo/releases/<RELEASE>/Messages.txt
    ```
 3. **Propagação instantânea por MD5**:
-   O hash MD5 da classe costuma ser idêntico entre releases da mesma era:
+   O hash MD5 da classe costuma ser idêntico entre releases da mesma era — **sempre confira que o hash é único no `Messages.txt`**. Para composers genéricos (ex.: 1 `int`), confirme também pelo call-site/classe (ex.: no `2012-07`, o hash de `TogglePetBreedingPermission` do `2013` colidia com `PET_TOGGLE_RIDING`):
    ```bash
    rg "<HASH_MD5>" /mnt/DADOS/Downloads/Habbo/dumps_repo/releases/<RELEASE_IRMA>/Messages.txt
    ```

@@ -115,6 +115,8 @@ Regras do gerador de migration:
    `HabboResponse` para header inexistente loga e não envia. Ou seja: `NULL` = feature
    silenciosamente desligada naquela release.
 5. **Renomeações de Headers Existentes**: Caso precise corrigir o nome de um header já existente no banco (ex: em `releases_incoming_headers_r63a` ou `releases_outgoing_headers_r63a`), use sempre `UPDATE tabela SET name = 'NOVO' WHERE name = 'ANTIGO';`. NUNCA utilize `DELETE` + `INSERT`.
+6. **Checar colisões antes de fechar a migration**: a chave `UNIQUE (release_name, header)` faz `ON DUPLICATE KEY UPDATE` sobrescrever silenciosamente uma linha antiga que tinha header errado (ex.: `SETTINGS_SAVE_CHAT` colidindo com `PET_BREED` em `2012-07`/`2013-05`). Antes de aplicar, consulte colisões nas tabelas de headers e valide a migration em `START TRANSACTION; ... ROLLBACK;` conferindo que cada pacote gerou 1 linha por release em `releases`.
+7. **Páginas/ofertas de catálogo ficam fora do Flyway**: novos itens na Loja entram como scripts DML idempotentes em `scripts/sql/` (ex.: `scripts/sql/pets_catalog.sql`, `scripts/sql/pets_breeding_and_plants_catalog.sql`), validados em `START TRANSACTION; ... ROLLBACK;` e aplicados primeiro em dev.
 
 ## Fase 3 — Implementação no emulador
 
