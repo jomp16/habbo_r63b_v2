@@ -68,7 +68,7 @@ class CatalogPetService {
         }
 
         habboSession.habboInventory.addPet(petData, openInventory = true)
-        PetAchievements.onPetAcquired(habboSession.userInformation.id)
+        PetAchievements.onPetAcquired(habboSession.userInformation.id, petData.type)
         giveStarterFood(habboSession, catalogItem)
 
         habboSession.sendResponse(

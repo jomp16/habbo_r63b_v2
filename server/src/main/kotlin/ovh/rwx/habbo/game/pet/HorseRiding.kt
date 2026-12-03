@@ -99,6 +99,7 @@ object HorseRiding {
         pet.updateNeeded = true
 
         broadcastFigure(pet)
+        PetAchievements.onHorseMounted(user.habboSession.userInformation.id, pet.petData)
     }
 
     /** Desce do cavalo; [removing] = saindo da sala (não anda para o lado). */

@@ -24,8 +24,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.slf4j.LoggerFactory
 import ovh.rwx.habbo.HabboServer
 import ovh.rwx.habbo.database.item.ItemDao
-import ovh.rwx.habbo.database.pet.PetDao
 import ovh.rwx.habbo.game.achievement.CreditFurniValue
+import ovh.rwx.habbo.game.pet.PetAchievements
 import java.time.LocalDateTime
 import java.time.temporal.ChronoUnit
 
@@ -86,7 +86,7 @@ private fun HabboSession.backfillDerivedAchievements() {
     manager.progress(this, "ACH_TradingPass3", daysRegistered, accumulate = false)
     manager.progress(this, "ACH_TradingPass5", manager.currentProgress(this, "ACH_RoomEntry"), accumulate = false)
     manager.progress(this, "ACH_TradingPass7", habboMessenger.friends.size, accumulate = false)
-    manager.progress(this, "ACH_PetLover", PetDao.countPetsByUserId(userInformation.id), accumulate = false)
+    PetAchievements.backfill(this)
     manager.completeTutorialIfDone(this)
     HabboServer.habboGame.habbiconManager.backfillAchievements(this)
 }

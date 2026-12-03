@@ -22,37 +22,87 @@ package ovh.rwx.habbo.game.pet
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import ovh.rwx.habbo.HabboServer
+import ovh.rwx.habbo.database.pet.PetDao
 import ovh.rwx.habbo.game.user.HabboSession
 
 /**
  * Gatilhos de conquistas de mascote. O dono do mascote pode estar offline (o progresso vai ao banco), então tudo roda
  * em IO, fora das threads de rede e de sala.
+ *
+ * Regras conferidas com o guia "Como upar conquistas de Mascotes" (fansite, 2026), sobre o Habbo oficial:
+ * - RespectGiver: quem acaricia ganha mesmo no próprio mascote; RespectReceiver só com carinho de OUTRO jogador;
+ * - Feeding: os pontos vão ao dono da COMIDA (não do mascote) e são a energia que ela deu ("pontos de comida");
+ * - LevelUp: níveis treinados (o nível 1 já vem: até 19 por mascote);
+ * - Breeders: filhotes da espécie em cores diferentes, comprados ou cruzados;
+ * - HorseRent: alguém monta no seu cavalo.
  */
 object PetAchievements {
-    private fun progressOwner(ownerId: Int, name: String, amount: Int) {
+    /** Filhote → grupo "Criador de ..." (tipos do [PetAssets]). */
+    val BREEDER_GROUPS: Map<Int, String> = mapOf(
+        24 to "ACH_BearBreeder", // bearbaby
+        25 to "ACH_TerrierBreeder", // terrierbaby
+        28 to "ACH_CatBreeder", // kittenbaby
+        29 to "ACH_DogBreeder", // puppybaby
+        30 to "ACH_PigBreeder", // pigletbaby
+    )
+
+    private fun progressOwner(ownerId: Int, name: String, amount: Int, accumulate: Boolean = true) {
         HabboServer.applicationScope.launch(Dispatchers.IO) {
             HabboServer.habboGame.achievementManager.progress(
-                HabboServer.habboSessionManager.getHabboSessionById(ownerId), ownerId, name, amount, accumulate = true
+                HabboServer.habboSessionManager.getHabboSessionById(ownerId), ownerId, name, amount, accumulate
             )
         }
     }
 
-    /** Mascote comprado: +1 no ACH_PetLover (o contador total vem do backfill no login). */
-    fun onPetAcquired(ownerId: Int) = progressOwner(ownerId, "ACH_PetLover", 1)
-
-    /** Carinho: só em mascote de outro usuário (quem acaricia e o dono ganham). */
-    fun onPetRespected(giver: HabboSession, petData: PetData) {
-        if (petData.userId == giver.userInformation.id) return
-        progressOwner(giver.userInformation.id, "ACH_PetRespectGiver", 1)
-        progressOwner(petData.userId, "ACH_PetRespectReceiver", 1)
+    /** Mascote comprado: +1 no ACH_PetLover; filhote, recontagem das cores dele (o mesmo que o backfill faz). */
+    fun onPetAcquired(ownerId: Int, petType: Int) {
+        progressOwner(ownerId, "ACH_PetLover", 1)
+        BREEDER_GROUPS[petType]?.let { group ->
+            HabboServer.applicationScope.launch(Dispatchers.IO) {
+                HabboServer.habboGame.achievementManager.progress(
+                    HabboServer.habboSessionManager.getHabboSessionById(ownerId), ownerId, group,
+                    PetDao.countDistinctRaces(ownerId, petType), accumulate = false
+                )
+            }
+        }
     }
 
-    /** O mascote comeu uma porção ("Feeding your pets", artigo Pet Training de 2009). */
-    fun onPetFed(petData: PetData) = progressOwner(petData.userId, "ACH_PetFeeding", 1)
+    /** Carinho: quem dá sempre ganha (até no próprio mascote); o dono só ganha quando o carinho é de outra pessoa. */
+    fun onPetRespected(giver: HabboSession, petData: PetData) {
+        progressOwner(giver.userInformation.id, "ACH_PetRespectGiver", 1)
+        if (petData.userId != giver.userInformation.id) progressOwner(petData.userId, "ACH_PetRespectReceiver", 1)
+    }
+
+    /** Uma porção comida: [points] = energia que a comida deu ao mascote, para o dono da comida. */
+    fun onPetFed(foodOwnerId: Int, points: Int) {
+        if (foodOwnerId > 0 && points > 0) progressOwner(foodOwnerId, "ACH_PetFeeding", points)
+    }
 
     /** O mascote subiu de nível: o dono acumula os níveis treinados. */
     fun onPetLevelUp(petData: PetData, oldLevel: Int) {
         val gained = petData.level - oldLevel
         if (gained > 0) progressOwner(petData.userId, "ACH_PetLevelUp", gained)
+    }
+
+    /** Outra pessoa montou no cavalo: o dono ganha (o dono montando no próprio não conta). */
+    fun onHorseMounted(riderId: Int, petData: PetData) {
+        if (riderId != petData.userId) progressOwner(petData.userId, "ACH_HorseRent", 1)
+    }
+
+    /** Níveis treinados de todos os mascotes: o nível 1 vem de graça, então cada um conta `nível - 1`. */
+    fun trainedLevels(experiences: List<Int>): Int = experiences.sumOf { PetLevel.getLevel(it) - 1 }
+
+    /**
+     * Backfill no login (já em IO): o que deriva dos mascotes no banco. `accumulate = false` só sobe, então nunca
+     * desfaz o que os gatilhos ao vivo somaram.
+     */
+    fun backfill(session: HabboSession) {
+        val manager = HabboServer.habboGame.achievementManager
+        val userId = session.userInformation.id
+        manager.progress(session, "ACH_PetLover", PetDao.countPetsByUserId(userId), accumulate = false)
+        manager.progress(session, "ACH_PetLevelUp", trainedLevels(PetDao.getExperiencesByUserId(userId)), accumulate = false)
+        BREEDER_GROUPS.forEach { (type, group) ->
+            manager.progress(session, group, PetDao.countDistinctRaces(userId, type), accumulate = false)
+        }
     }
 }

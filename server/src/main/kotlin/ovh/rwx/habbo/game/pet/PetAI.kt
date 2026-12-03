@@ -347,11 +347,13 @@ class PetAI(private val pet: RoomPet) {
     /** Uma porção: a comida tem `interaction_modes_count` porções (estado = porções comidas) e some ao acabar. */
     private fun eat(item: RoomItem) {
         data.hunger = (data.hunger - FOOD_NUTRITION).coerceAtLeast(0)
+        val energyBefore = data.energy
         if (!isStarving) data.energy = (data.energy + data.maxEnergy * 15 / 100).coerceAtMost(data.maxEnergy)
         changeHappiness(5)
         pet.gesture("sml")
         say(PetVocals.Category.EATING)
-        PetAchievements.onPetFed(data)
+        // os "pontos de comida" são a energia que a porção deu (o nível do mascote limita quanto ele absorve)
+        PetAchievements.onPetFed(item.userId, data.energy - energyBefore)
 
         val portions = item.furnishing.interactionModesCount.coerceAtLeast(1)
         val eaten = (item.extraData.toIntOrNull() ?: 0) + 1

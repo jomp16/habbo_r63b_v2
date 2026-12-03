@@ -91,11 +91,30 @@ object PetDao {
         ).map { it.toDomain() }
     }
 
-    /** Todos os mascotes do usuário, no inventário ou em salas (alimenta o backfill de ACH_PetLover). */
+    /**
+     * Mascotes do usuário comprados na Habbo Loja, no inventário ou em salas (backfill de ACH_PetLover: filhote de
+     * cruzamento e mascote de pack não contam; `origin`, V42).
+     */
     fun countPetsByUserId(userId: Int): Int = db {
         queryOne<Int>(
-            "SELECT COUNT(*) FROM `users_pets` WHERE `user_id` = :user_id",
+            "SELECT COUNT(*) FROM `users_pets` WHERE `user_id` = :user_id AND `origin` = 'catalog'",
             mapOf("user_id" to userId)
+        ) ?: 0
+    }
+
+    /** Experiência de cada mascote do usuário (backfill de ACH_PetLevelUp: os níveis treinados de cada um). */
+    fun getExperiencesByUserId(userId: Int): List<Int> = db {
+        query<Int>(
+            "SELECT `experience` FROM `users_pets` WHERE `user_id` = :user_id",
+            mapOf("user_id" to userId)
+        )
+    }
+
+    /** Cores (raças) diferentes que o usuário tem de um tipo de mascote (ACH_*Breeder, filhotes de várias cores). */
+    fun countDistinctRaces(userId: Int, type: Int): Int = db {
+        queryOne<Int>(
+            "SELECT COUNT(DISTINCT `race`) FROM `users_pets` WHERE `user_id` = :user_id AND `type` = :type",
+            mapOf("user_id" to userId, "type" to type)
         ) ?: 0
     }
 
