@@ -46,7 +46,7 @@ class UserBadgesResponse {
             equippedBadges.forEach {
                 writeInt(it.slot)
                 writeUTF(it.code)
-                if (habboResponse.isVersionAtLeast(2026, 8, 6)) {
+                if (habboResponse.isVersionAtLeast(2026, 5, 18)) {
                     writeInt(HabboServer.habboGame.badgeManager.getOwnerCount(it.code)) // ownerCount
                     // badgeRarityId -> rarity (classe AS3 com.sulake.habbo.communication.enum):
                     //   0 = COMMON    -> badge.rarity.common    (Comum)

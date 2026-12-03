@@ -35,27 +35,31 @@ class InventoryBadgesResponse {
     @Response(Outgoing.INVENTORY_BADGES)
     @ResponseR63A(OutgoingR63A.INVENTORY_BADGES)
     fun response(habboResponse: HabboResponse, data: InventoryBadgesData) {
+        // Snapshot: a coleção vem de um ConcurrentHashMap vivo; se um emblema entrar/sair entre o size e
+        // o forEach, a contagem não bate com o conteúdo e o cliente dá EOFError.
+        val badges = data.badges.toList()
+
         habboResponse.apply {
             if (isVersionAtLeast(2019, 1, 14)) {
                 writeInt(1) // totalFragments
                 writeInt(0) // fragmentNo
 
-                writeInt(data.badges.size)
+                writeInt(badges.size)
 
-                data.badges.forEach {
+                badges.forEach {
                     writeInt(it.id)
                     writeUTF(it.code)
-                    if (isVersionAtLeast(2026, 6, 1)) {
+                    if (isVersionAtLeast(2026, 5, 18)) {
                         writeInt(HabboServer.habboGame.badgeManager.getOwnerCount(it.code)) // ownerCount
                         writeInt(0) // badgeRarityId
                     }
                 }
             } else {
-                val equippedBadges = data.badges.filter { it.slot > 0 }
+                val equippedBadges = badges.filter { it.slot > 0 }
 
-                writeInt(data.badges.size)
+                writeInt(badges.size)
 
-                data.badges.forEach {
+                badges.forEach {
                     if (isVersionAtLeast(2011, 5, 23)) {
                         writeInt(1)
                     }
