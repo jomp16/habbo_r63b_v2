@@ -14,6 +14,7 @@ config.yaml
 deploy/config.prod.yaml
 # MCP do projeto (debug_tools do emulador dev/prod): tem os tokens
 .mcp.json
+.agents/plugins/habbo-mcp/mcp_config.json
 
 # MOTD
 motd/
