@@ -313,4 +313,24 @@ class MonsterPlantCareTest : WiredHarness() {
         verify(exactly = 1) { PetAchievements.onPlantBred(1) }
         verify(exactly = 1) { handler.invokeResponse(alice.habboSession, Outgoing.PET_BREEDING_RESULT, any<PetBreedingResultData>()) }
     }
+
+    @Test
+    fun `mover e girar atualiza posicao e adubo mantem no novo tile`() {
+        val plant = plantIn(1, 1, 3, 3)
+
+        assertFalse("sem direitos na sala não move", MonsterPlantCare.move(bob, plant, 5, 5, 4))
+        assertTrue(MonsterPlantCare.move(alice, plant, 5, 5, 4))
+        assertEquals(5, plant.currentVector3.x)
+        assertEquals(5, plant.currentVector3.y)
+        assertEquals(4, plant.bodyRotation)
+        assertEquals(5, plant.petData.x)
+        assertEquals(5, plant.petData.y)
+
+        // adubar depois de mover mantém a planta no tile novo
+        val fert = item(701, "mnstr_fert", 5, 6).also { it.userId = 1 }
+        assertTrue(MonsterPlantCare.useProduct(alice, plant, fert, PetProduct.PlantFertilizer(MonsterPlants.TYPE)))
+        assertEquals(5, plant.currentVector3.x)
+        assertEquals(5, plant.currentVector3.y)
+        assertEquals(MonsterPlants.ADULT_LEVEL, plant.petData.level)
+    }
 }

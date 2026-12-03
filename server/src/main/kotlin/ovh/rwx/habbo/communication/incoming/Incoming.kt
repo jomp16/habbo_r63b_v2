@@ -222,6 +222,7 @@ enum class Incoming {
     PET_COMPOST,
     PET_INFO,
     PET_MOUNT,
+    PET_MOVE,
     PET_REMOVE_SADDLE,
     PET_RESPECT,
     PET_SELECTED,

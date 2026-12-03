@@ -234,6 +234,33 @@ object MonsterPlantCare {
     }
 
     /**
+     * "Mover" / "Girar" (`PET_MOVE`): quem tem direitos na sala pode reposicionar ou girar uma planta monstro.
+     * Atualiza a posição na entidade, no gamemap, no banco e avisa a sala (`ROOM_USERS_STATUSES`) para não voltar
+     * ao tile antigo no próximo status/adubo.
+     */
+    fun move(user: RoomUser, pet: RoomPet, x: Int, y: Int, rot: Int): Boolean {
+        if (!pet.petData.isMonsterPlant) return false
+        val room = pet.room
+        if (!room.userManager.hasRights(user.habboSession)) return false
+        val target = ovh.rwx.habbo.util.Vector2(x, y)
+        val oldPos = pet.currentVector3.vector2
+        if (target == room.roomModel.doorVector3.vector2) return false
+        if (target != oldPos && room.roomGamemap.isBlocked(target)) return false
+
+        val direction = if (rot in 0..7) rot else pet.bodyRotation
+        val z = room.roomGamemap.getAbsoluteHeight(target)
+        pet.currentVector3 = ovh.rwx.habbo.util.Vector3(x, y, z)
+        pet.headRotation = direction
+        pet.bodyRotation = direction
+        if (target != oldPos) {
+            room.roomGamemap.updateRoomEntityMovement(pet, oldPos, target)
+        }
+        pet.save()
+        room.sendResponse(Outgoing.ROOM_USERS_STATUSES, OutgoingR63A.ROOM_USERS_STATUSES, listOf(pet))
+        return true
+    }
+
+    /**
      * Compostagem (`PET_COMPOST`): planta morta, só o dono do quarto (é o que o client oferece). A planta some (sala e
      * banco) e no lugar fica o mobi [COMPOST_ITEM] do dono do quarto.
      */
