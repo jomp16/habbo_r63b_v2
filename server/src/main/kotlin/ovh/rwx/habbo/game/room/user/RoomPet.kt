@@ -193,11 +193,15 @@ class RoomPet(
     fun standingOn(type: InteractionType): Boolean =
         room.roomGamemap.getHighestItem(currentVector3.vector2)?.furnishing?.interactionType == type
 
-    /** Sobe no ninho (o ninho pode não ser andável: o mascote entra mesmo assim, como na cama). */
-    fun stepOnto(item: RoomItem) {
+    /**
+     * Sobe no ninho (o ninho pode não ser andável: o mascote entra mesmo assim, como na cama). Com [sharedWithPet] (caixa
+     * de criação) aceita um outro mascote no mesmo ladrilho: o casal fica junto na caixa. Devolve `true` se está nele.
+     */
+    fun stepOnto(item: RoomItem, sharedWithPet: Boolean = false): Boolean {
         val target = item.position.vector2
-        if (currentVector3.vector2 == target) return
-        if (room.roomGamemap.getEntitiesFromVector2(target).any { it !== this }) return
+        if (currentVector3.vector2 == target) return true
+        val others = room.roomGamemap.getEntitiesFromVector2(target).filter { it !== this }
+        if (others.isNotEmpty() && !(sharedWithPet && others.size == 1 && others[0] is RoomPet)) return false
 
         val old = currentVector3.vector2
         currentVector3 = Vector3(target, room.roomGamemap.getAbsoluteHeight(target))
@@ -205,9 +209,10 @@ class RoomPet(
         bodyRotation = item.rotation
         headRotation = item.rotation
         updateNeeded = true
+        return true
     }
 
-    fun ownerInRoom(): RoomUser? = room.userManager.entities.values
+    fun ownerInRoom(): RoomUser?= room.userManager.entities.values
         .firstOrNull { it is RoomUser && it.habboSession.userInformation.id == petData.userId } as RoomUser?
 
     fun setItemState(item: RoomItem, state: String) {

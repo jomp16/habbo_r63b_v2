@@ -58,6 +58,7 @@ enum class InteractionType(val type: String) {
     NOT_FOUND("404"),
     ONE_WAY_GATE("onewaygate"),
     PET("pet"),
+    PET_BREEDING_NEST("breeding_nest"),
     PET_DRINK("pet_drink"),
     PET_FOOD("pet_food"),
     PET_NEST("pet_nest"),

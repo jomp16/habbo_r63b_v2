@@ -51,15 +51,16 @@ class PetCommandTest {
 
     @Test
     fun aLevelOnePetKnowsOneSimpleCommandAndLevelsFollowArcturus() {
+        // 46 = "Cruzar" (caixa de criação): o cachorro tem caixa, e o client tira o botão se a flag do hotel desligar
         val newborn = PetCommandsData.of(pet(experience = 0))
-        assertEquals((0..17).toList(), newborn.allCommands)
-        assertEquals(listOf(0, 1), newborn.enabledCommands)
+        assertEquals((0..17).toList() + 46, newborn.allCommands)
+        assertEquals(listOf(0, 1, 46), newborn.enabledCommands)
 
         val levelFive = pet(experience = 600) // limiares 100, 200, 400, 600: com 600 sai do 4 e entra no 5
         assertEquals(5, levelFive.level)
-        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6, 7, 13, 14), PetCommandsData.of(levelFive).enabledCommands)
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6, 7, 13, 14, 46), PetCommandsData.of(levelFive).enabledCommands)
 
-        assertEquals((0..17).toList(), PetCommandsData.of(pet(experience = 1_000_000)).enabledCommands)
+        assertEquals((0..17).toList() + 46, PetCommandsData.of(pet(experience = 1_000_000)).enabledCommands)
     }
 
     @Test

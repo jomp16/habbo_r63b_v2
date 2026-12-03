@@ -361,6 +361,13 @@ class HabboHandler {
 
     // ---------------------------------------------------------------- dispatch (response)
 
+    /** O client da sessão conhece o pacote (header comprovado e não DISABLED na release dela). */
+    fun hasOutgoing(habboSession: HabboSession, outgoing: Outgoing): Boolean {
+        if (habboSession.isPreShuffle) return false
+        val headerInfo = snapshot.outgoingHeadersByReleaseAndName[habboSession.release to outgoing.name] ?: return false
+        return (headerInfo.header ?: -1) >= 0 && headerInfo.overrideMethod != DISABLED
+    }
+
     fun invokeResponse(habboSession: HabboSession, outgoing: Outgoing, vararg args: Any?): HabboResponse? {
         val s = snapshot
         val headerInfo = s.outgoingHeadersByReleaseAndName[habboSession.release to outgoing.name]

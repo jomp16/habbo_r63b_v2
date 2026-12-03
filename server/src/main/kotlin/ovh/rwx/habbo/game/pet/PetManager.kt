@@ -40,8 +40,15 @@ class PetManager {
     var vocals: PetVocals = PetVocals(emptyMap())
         private set
 
+    /** Cores e chances do cruzamento nas caixas de criação (ver [PetBreeding]). */
+    @Volatile
+    var breeding: PetBreeding = PetBreeding(emptyList(), emptyList())
+        private set
+
     fun load() {
         breeds = PetDao.getPetBreeds()
+        breeding = PetBreeding(PetDao.getBreedingRaces(), PetDao.getBreedingRarities())
+        log.info("Loaded {} pet breeding colors", breeding.size)
         val texts = loadPetTexts()
         commandWords = PetCommandWords(
             texts.mapNotNull { (key, value) ->

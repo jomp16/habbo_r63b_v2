@@ -19,7 +19,6 @@
 
 package ovh.rwx.habbo.communication.incoming.catalog
 
-import ovh.rwx.habbo.HabboServer
 import ovh.rwx.habbo.communication.HabboRequest
 import ovh.rwx.habbo.communication.Handler
 import ovh.rwx.habbo.communication.HandlerR63A
@@ -27,31 +26,19 @@ import ovh.rwx.habbo.communication.incoming.Incoming
 import ovh.rwx.habbo.communication.incoming.IncomingR63A
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
+import ovh.rwx.habbo.game.pet.PetNames
 import ovh.rwx.habbo.game.user.HabboSession
 
 @Suppress("unused", "UNUSED_PARAMETER")
 class PetCheckNameHandler {
-    private val nameRegex = Regex("^[a-zA-Z0-9 ]+$")
-
     @Handler(Incoming.PET_CHECK_NAME)
     @HandlerR63A(IncomingR63A.PET_CHECK_NAME)
     fun handle(habboSession: HabboSession, habboRequest: HabboRequest) {
         val name = habboRequest.readUTF()
         // petType — not needed for validation
         @Suppress("UnusedVariable") val type = habboRequest.readInt()
-        val result = validateName(name)
+        val result = PetNames.validate(name)
 
         habboSession.sendResponse(Outgoing.PET_CHECK_NAME, OutgoingR63A.PET_CHECK_NAME, result, name)
-    }
-
-    private fun validateName(name: String): Int {
-        val config = HabboServer.habboConfig.petConfig
-
-        return when {
-            name.length < config.nameMinLength -> 1
-            name.length > config.nameMaxLength -> 2
-            !nameRegex.matches(name) -> 3
-            else -> 0
-        }
     }
 }

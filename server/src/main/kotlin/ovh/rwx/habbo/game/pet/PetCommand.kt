@@ -77,10 +77,17 @@ enum class PetCommand(
     TORCH(38, 6, 5, 6, listOf("grn"), "grn", "acender", "torch"),
     ROLL(41, 10, 5, 6, listOf("rll"), "rll", "rolar", "roll"),
     RING_OF_FIRE(42, 20, 5, 15, listOf("rng"), "rng", "anel de fogo", "ring of fire"),
-    WAG_TAIL(44, 4, 5, 3, listOf("wag"), "wag", "sacudir rabo", "wag tail");
+    WAG_TAIL(44, 4, 5, 3, listOf("wag"), "wag", "sacudir rabo", "wag tail"),
+
+    /**
+     * "Cruzar": vai até a caixa de criação da espécie e sobe nela ([PetBreeding]). Só as 5 espécies que têm caixa; o
+     * client mostra o botão no menu do mascote (e no painel de treino) se `nest.breeding.<espécie>.enabled`.
+     */
+    BREED(46, 1, 0, 0, emptyList(), null, "cruzar", "breed");
 
     /** O asset do tipo tem o necessário para este comando. */
     fun availableFor(petType: Int): Boolean {
+        if (this == BREED) return PetBreeding.canBreed(petType)
         val actions = PetAssets.of(petType)
         return anyOf.isEmpty() || anyOf.any { actions.has(it) }
     }

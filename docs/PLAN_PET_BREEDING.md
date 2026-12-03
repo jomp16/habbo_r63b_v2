@@ -1,7 +1,28 @@
 # Cruzamento de mascotes (caixas de criação)
 
-Status: **planejado**. Já existe: a origem do mascote (`users_pets.origin`, V42) e as conquistas `ACH_*Breeder`
-(backfill no login e recontagem ao comprar filhote, `PetAchievements`). Falta todo o resto.
+Status: **implementado** (2026-12-03) e testado no AIR WIN63-202611041140 via hcd: botão "Reproduzir" → os dois
+cachorros sobem na caixa → janela com as 4 categorias e os filhotes desenhados → "Vamos cruzar" → filhote na sala,
+caixa apagada, `ACH_DogBreeder`; "Não, obrigado" devolve a caixa ao estado 0. Código: `V44__pet_breeding.sql`,
+`PetBreeding` (regras), `BreedingNestItemInteractor` (caixa + handoff), `PetAI` (`BREED`), `PetCommand.BREED`,
+`PetBreedingConfirmHandler`/`PetBreedingCancelHandler`, `PetBreeding*Response`; testes `PetBreedingTest` e
+`BreedingNestTest`. Diferenças do plano abaixo: o filhote nasce **na sala** (não no inventário), 2641/2194 não são
+usados (são da planta monstro), os prazos são 2 min sozinho na caixa e 60 s de janela sem resposta, e as cores dos
+filhotes NÃO entraram em `pet_breeds` (o catálogo listaria as não vendáveis; o filhote usa a paleta direto).
+Headers de PRODUCTION (2016, 2021-04, 2021-11, 2023-11) conferidos no AS3 de cada uma (composers do
+AvatarInfoWidget, eventos do handler de pets da sessão; mesmo formato dos parsers); 2016: 3382/2713 in,
+634/1625/2527 out. O hash do `Messages.txt` NÃO é confiável entre PRODUCTION: o da permissão de cruzar do 2016 é o
+da permissão de montar no 2021. 2011/2012 DISABLED (o client não tem a janela da caixa).
+
+FAQ dos filhotes (Sulake), aplicado: cruzar **gasta energia** (`PetBreeding.ENERGY_PERCENT` = 50% da máxima: o
+mascote recusa o comando sem ela e cada pai a perde no nascimento; a comida devolve 15% por porção), **com fome ou
+infeliz não cruza** (já era a regra), e **sem lugar para o filhote** (`PetLimits.birthError`: sala cheia ou o dono da
+caixa com `max_own_pets_per_room` mascotes nela) a janela nem abre, ou, se encheu depois, fecha: o dono recebe o
+`ROOM_PET_ERROR_NOTIFICATION` (2 ou 5) e os pais saem da caixa. NÃO aplicado: "os pais precisam ter o cruzamento
+habilitado pelos donos". No client (2013, PRODUCTION 2016–2023 e AIR) a caixa de "permitir cruzar"
+(`toggle_breeding_permission`, `hasBreedingPermission` do PetInfo) só aparece no menu da **planta monstro** (nível
+máximo + `canBreed`); nos mascotes das caixas o botão "breed" só depende de `nest.breeding.<espécie>.enabled`. O
+fluxo do FAQ ("clique duplo na caixa, escolha os pais numa lista") não existe nesses clients. O pacote da permissão
+(2016: 3379; 2021-04: 3076; 2021-11: 1458; 2023-11: 2634) fica para quando houver cruzamento de plantas.
 
 ## Fontes
 
@@ -65,8 +86,34 @@ Estruturas:
 - **resultData** (`PetBreedingResultEventData`): `stuffId:int, classId:int, productCode:String, userId:int,
   userName:String, rarityLevel:int, hasMutation:Boolean`.
 
-A semântica de `state` (2641) e de `result` (3480) não está nas strings do client: ler os handlers dos widgets
-(`RoomWidgetPetBreedingEvent`, `ConfirmPetBreedingView`) na implementação e anotar aqui.
+### Conferido no AS3 do WIN63-202611041140 (2026-12-02, `AvatarInfoWidget`/`ConfirmPetBreedingView`/`NestBreedingSuccessView`)
+
+- **2641 `PetBreeding` e 2194 `PetBreedingResult` são da planta monstro** (`state` 0/3 abre
+  `BreedMonsterPlantsConfirmationView`, 1 cancela, 2 aceita; 2194 abre `BreedPetsResultView`). A caixa NÃO usa os dois.
+- **Fluxo da caixa**: 2572 → janela; o client manda 652 ("Vamos cruzar", nome vazio é barrado no client) ou 920
+  (cancelar/fechar); o servidor responde 3480 e, se nasceu, 2410.
+- **3480 `result`**: 0 = ok (fecha a janela), 1 = caixa não encontrada, 2 = mascotes saíram da caixa, 3 = nome inválido
+  (alerta e reabilita o botão; a janela fica).
+- **2572**: os dois pets são procurados NA SALA (`findPetRoomObjectIdByWebId`); a lista de raridade vai na ordem
+  **épico, raro, incomum, comum** (`breedpets.confirmation.widget.raritycategory.1..4`); cada `breedId` é desenhado
+  como figura `"<tipoFilhote> <breedId>"`, ou seja, **breedId = paleta do filhote**.
+- **2410 `rarityCategory`**: 0 épico, 1 raro, 2 incomum, 3 comum (`breedpets.nestbreeding.success.raritycategory.N`).
+  O `petId` é procurado NA SALA (`getUserDataByIndex`): **o filhote nasce na sala, sobre a caixa**, dono = dono da
+  caixa (no inventário a janela não abre: "Couldn't find the correct pet").
+- **Botão "Cruzar"** (menu do próprio pet, modo 0): fala `"<nome> " + pet.command.46` ("Cruzar") no chat; aparece para
+  os tipos 4, 3, 1, 0, 5 se `nest.breeding.<espécie>.enabled`. O painel de treino remove o 46 da lista se a flag do
+  tipo estiver desligada.
+- **Paletas dos assets** (`*baby.swf`, `_assets`): 24/25 têm 0–19; 28/29/30 têm 0–20, mas o 0 é a paleta-mestre
+  (`color1="123456"`): cores válidas 1–20, e **20 é o dourado** (`pet.breed.<28|29|30>.20`). Fecha a pendência do
+  índice do dourado: épico de 28/29/30 = 18, 19, 20. Proposta para as 4 sem lista: terrier 3 comum, gato 16 raro,
+  cachorro 17 raro, porco 11 incomum (20 cores por filhote em todos).
+- **Caixa** (`pet_breeding_*`, furnidata/asset): 1×1, `canstandon=1`, altura 0; estado 0 parado, 1 quadro fixo, 2
+  animação de cruzamento. No banco hoje: `breedingbear`/`breedingterrier` (2 modos) e `default` (1 modo) nos outros:
+  a migration troca para o tipo novo e `interaction_modes_count = 3`. Dois pets no mesmo ladrilho: o
+  `RoomPet.stepOnto` hoje recusa ladrilho ocupado (precisa de uma variante que aceite o parceiro).
+- **Conquista**: `PetAchievements.onPetAcquired` conta `countDistinctRaces` no banco em IO, o que pode rodar antes do
+  INSERT write-behind. No cruzamento, enfileirar a recontagem com a mesma `WriteKey.pet(novoId)` (e não somar
+  `ACH_PetLover`).
 
 ## Dados
 

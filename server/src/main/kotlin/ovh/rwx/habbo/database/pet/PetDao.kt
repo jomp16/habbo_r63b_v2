@@ -20,6 +20,8 @@
 package ovh.rwx.habbo.database.pet
 
 import ovh.rwx.habbo.game.pet.PetBreed
+import ovh.rwx.habbo.game.pet.PetBreedingRace
+import ovh.rwx.habbo.game.pet.PetBreedingRarity
 import ovh.rwx.habbo.game.pet.PetData
 
 import ovh.rwx.habbo.database.sequence.HiLoSequence
@@ -32,12 +34,29 @@ object PetDao {
     private val log = LoggerFactory.getLogger(javaClass)
     val petSequence = HiLoSequence("users_pets", blockSize = 100)
 
+    const val ORIGIN_CATALOG = "catalog"
+    const val ORIGIN_BREEDING = "breeding"
+
     fun getPetBreeds(): Map<Int, List<PetBreed>> = db {
         query<PetBreed>("SELECT * FROM `pet_breeds` ORDER BY `pet_type`, `breed_id`, `palette_id`")
             .groupBy { it.petType }
     }
 
-    fun insertPet(userId: Int, name: String, type: Int, race: Int, color: String): PetData {
+    /** Cores que o cruzamento pode dar e a raridade de cada uma (V44). */
+    fun getBreedingRaces(): List<PetBreedingRace> = db {
+        query<PetBreedingRace>("SELECT * FROM `pet_breeding_races` ORDER BY `pet_type`, `breed_id`")
+    }
+
+    /** Chance de cada raridade nos níveis 1 e 20 (V44). */
+    fun getBreedingRarities(): List<PetBreedingRarity> = db {
+        query<PetBreedingRarity>("SELECT * FROM `pet_breeding_rarities` ORDER BY `rarity_level`")
+    }
+
+    /**
+     * Mascote novo, no inventário. [origin]: [ORIGIN_CATALOG] (Habbo Loja) ou [ORIGIN_BREEDING] (filhote de caixa de
+     * criação), coluna da V42.
+     */
+    fun insertPet(userId: Int, name: String, type: Int, race: Int, color: String, origin: String = ORIGIN_CATALOG): PetData {
         val petId = petSequence.nextId()
         val pet = PetData(
             id = petId,
@@ -62,8 +81,8 @@ object PetDao {
         WriteBehindManager.queue(WriteKey.pet(petId)) {
             db {
                 update(
-                    "INSERT INTO `users_pets` (`id`, `user_id`, `name`, `type`, `race`, `color`) VALUES (:id, :user_id, :name, :type, :race, :color)",
-                    mapOf("id" to petId, "user_id" to userId, "name" to name, "type" to type, "race" to race, "color" to color)
+                    "INSERT INTO `users_pets` (`id`, `user_id`, `name`, `type`, `race`, `color`, `origin`) VALUES (:id, :user_id, :name, :type, :race, :color, :origin)",
+                    mapOf("id" to petId, "user_id" to userId, "name" to name, "type" to type, "race" to race, "color" to color, "origin" to origin)
                 )
             }
         }

@@ -24,13 +24,12 @@ import ovh.rwx.habbo.communication.Handler
 import ovh.rwx.habbo.communication.HandlerR63A
 import ovh.rwx.habbo.communication.incoming.Incoming
 import ovh.rwx.habbo.communication.incoming.IncomingR63A
-import ovh.rwx.habbo.HabboServer
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 import ovh.rwx.habbo.communication.outgoing.room.RoomPetErrorNotificationResponse.RoomPetErrorNotification
 import ovh.rwx.habbo.database.pet.PetDao
+import ovh.rwx.habbo.game.pet.PetLimits
 import ovh.rwx.habbo.game.room.Room
-import ovh.rwx.habbo.game.room.user.RoomPet
 import ovh.rwx.habbo.game.user.HabboSession
 import ovh.rwx.habbo.util.Direction
 import ovh.rwx.habbo.util.Vector2
@@ -51,18 +50,7 @@ class RoomPlacePetHandler {
 
         val error = when {
             !room.roomData.allowPets && !isRoomOwner -> RoomPetErrorNotification.PETS_FORBIDDEN_IN_ROOM
-            else -> {
-                val config = HabboServer.habboConfig.petConfig
-                val pets = room.userManager.entities.values.filterIsInstance<RoomPet>()
-                val own = pets.count { it.petData.userId == userId }
-                when {
-                    pets.size >= config.maxPetsPerRoom -> RoomPetErrorNotification.MAX_PETS
-                    own >= (if (room.roomData.ownerId == userId) config.maxOwnPetsPerRoom else config.maxOwnPetsVisiting) ->
-                        RoomPetErrorNotification.MAX_NUMBER_OF_OWN_PETS
-
-                    else -> null
-                }
-            }
+            else -> PetLimits.placeError(room, userId)
         }
         if (error != null) {
             habboSession.sendResponse(Outgoing.ROOM_PET_ERROR_NOTIFICATION, OutgoingR63A.ROOM_PET_ERROR_NOTIFICATION, error)

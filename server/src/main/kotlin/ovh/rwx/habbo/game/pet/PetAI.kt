@@ -20,6 +20,7 @@
 package ovh.rwx.habbo.game.pet
 
 import ovh.rwx.habbo.game.item.InteractionType
+import ovh.rwx.habbo.game.item.interactors.BreedingNestItemInteractor
 import ovh.rwx.habbo.game.item.room.RoomItem
 import ovh.rwx.habbo.game.room.user.RoomPet
 import ovh.rwx.habbo.game.room.user.RoomUser
@@ -43,7 +44,7 @@ import kotlin.random.Random
  */
 class PetAI(private val pet: RoomPet) {
     /** O que o mascote está fazendo agora. */
-    private enum class Activity { IDLE, ROAM, GO_TO_ITEM, EAT, DRINK, PLAY, SLEEP, POSE, GO_TO_OWNER, RIDDEN }
+    private enum class Activity { IDLE, ROAM, GO_TO_ITEM, EAT, DRINK, PLAY, SLEEP, POSE, GO_TO_OWNER, RIDDEN, BREED }
 
     /** Ordem do dono que vale até "livre": parado no lugar ou seguindo (lado: -1 esquerda, 0 atrás, 1 direita). */
     private enum class Mode { FREE, STAY, FOLLOW }
@@ -99,6 +100,7 @@ class PetAI(private val pet: RoomPet) {
             Activity.ROAM -> if (!settling && !pet.walking) becomeIdle()
             // montado sem cavaleiro (não deveria acontecer): volta a ser livre
             Activity.RIDDEN -> if (pet.rider == null) becomeIdle()
+            Activity.BREED -> tickBreed()
             Activity.IDLE -> {}
         }
 
@@ -329,6 +331,10 @@ class PetAI(private val pet: RoomPet) {
 
     /** Saindo da atividade atual: o brinquedo interrompido no meio da brincadeira volta ao estado parado. */
     private fun leaveActivity() {
+        if (activity == Activity.BREED) {
+            room.itemManager.items[targetItemId]?.let { nest -> BreedingNestItemInteractor.of(nest)?.leave(nest, pet) }
+            return
+        }
         if (activity != Activity.PLAY) return
         room.itemManager.items[targetItemId]
             ?.takeIf { it.furnishing.interactionType == InteractionType.PET_TOY && it.furnishing.interactionModesCount > 1 }
@@ -402,6 +408,8 @@ class PetAI(private val pet: RoomPet) {
                 pet.ownerInRoom()?.let { pet.face(it.currentVector3.x, it.currentVector3.y) }
                 pose("sit", 10)
             }
+
+            targetActivity == Activity.BREED -> arriveAtNest()
 
             targetActivity == Activity.SLEEP -> {
                 room.itemManager.items[targetItemId]?.takeIf { it.furnishing.interactionType == InteractionType.PET_NEST }
@@ -546,7 +554,8 @@ class PetAI(private val pet: RoomPet) {
 
     /**
      * Comando do dono pelo chat ("<nome> <comando>"). Desobedece se não aprendeu, se está dormindo, cansado, com fome
-     * ou com sede, ou se perder no sorteio de obediência (cresce com nível e felicidade).
+     * ou com sede, ou se perder no sorteio de obediência (cresce com nível e felicidade). Para cruzar, também precisa
+     * estar feliz e ter a energia que o cruzamento gasta ([PetBreeding.energyCost]).
      */
     fun handleCommand(command: PetCommand, owner: RoomUser) {
         if (!command.availableFor(data.type)) return
@@ -560,17 +569,22 @@ class PetAI(private val pet: RoomPet) {
             return
         }
 
-        val tooTired = data.energy < command.energyCost
+        val breed = command == PetCommand.BREED
+        // cruzar gasta muita energia (FAQ dos filhotes): sem metade da energia, o mascote recusa
+        val tooTired = data.energy < command.energyCost || (breed && data.energy < PetBreeding.energyCost(data))
+        // "com fome demais" ou "infeliz" não cruza (FAQ dos filhotes; a fome já vale para todo comando)
         val hungry = data.hunger >= HUNGRY
         val thirsty = data.thirst >= THIRSTY
-        if (tooTired || hungry || thirsty || Random.nextDouble() > obedienceChance()) {
+        val sad = breed && data.happiness < BREED_MIN_HAPPINESS
+        if (tooTired || hungry || thirsty || sad || Random.nextDouble() > obedienceChance()) {
             when {
                 tooTired -> say(PetVocals.Category.TIRED)
                 hungry -> say(PetVocals.Category.HUNGRY)
                 thirsty -> say(PetVocals.Category.THIRSTY)
+                sad -> say(PetVocals.Category.GENERIC_SAD)
                 else -> say(PetVocals.Category.DISOBEY)
             }
-            if (tooTired || hungry || thirsty) pet.gesture("sad") else pet.gesture("agr", "thr", "sad")
+            if (tooTired || hungry || thirsty || sad) pet.gesture("sad") else pet.gesture("agr", "thr", "sad")
             return
         }
 
@@ -652,6 +666,8 @@ class PetAI(private val pet: RoomPet) {
                 if (!goToItem(InteractionType.PET_DRINK, Activity.DRINK)) return false
             }
 
+            PetCommand.BREED -> return goBreed()
+
             PetCommand.PLAY_FOOTBALL -> {
                 // a bola de futebol não tem interactor próprio (o "football" do banco não é um InteractionType)
                 val pos = pet.currentVector3
@@ -697,6 +713,65 @@ class PetAI(private val pet: RoomPet) {
         val (dx, dy) = Direction.fromCode(rotation).getOffset()
         return Vector2(center.x + dx, center.y + dy)
     }
+
+    // region Cruzamento (caixa de criação)
+
+    /**
+     * "Cruzar": vai até a caixa da espécie mais próxima que tem lugar ([BreedingNestItemInteractor.accepts]). Se o par
+     * já está na caixa, para ao lado e entra ao chegar (o ladrilho ocupado não tem caminho).
+     */
+    private fun goBreed(): Boolean {
+        val pos = pet.currentVector3
+        val nest = room.itemManager.items.values.asSequence()
+            .filter { it.furnishing.interactionType == InteractionType.PET_BREEDING_NEST }
+            .filter { BreedingNestItemInteractor.of(it)?.accepts(it, pet) == true }
+            .minByOrNull { abs(it.position.x - pos.x) + abs(it.position.y - pos.y) } ?: return false
+        if (activity == Activity.BREED && targetItemId == nest.id) return true
+
+        mode = Mode.FREE
+        stopAndStand()
+        targetItemId = nest.id
+        targetActivity = Activity.BREED
+        activity = Activity.GO_TO_ITEM
+        val tile = nest.position.vector2
+        val target = if (room.roomGamemap.getEntitiesFromVector2(tile).none { it !== pet }) tile
+        else (0..7).asSequence().map { neighbour(tile, it) }
+            .firstOrNull { it == pos.vector2 || !room.roomGamemap.isBlocked(it) } ?: return false
+        if (isNear(nest) && target == pos.vector2) arriveAtNest() else walk(target.x, target.y)
+        return true
+    }
+
+    /** Chegou ao lado da caixa: sobe nela (dividindo o ladrilho com o par) e avisa a caixa. */
+    private fun arriveAtNest() {
+        val nest = room.itemManager.items[targetItemId]
+        val interactor = nest?.let { BreedingNestItemInteractor.of(it) }
+        if (nest == null || interactor == null || !isNear(nest) || !interactor.accepts(nest, pet) ||
+            !pet.stepOnto(nest, sharedWithPet = true) || !interactor.join(room, nest, pet)
+        ) {
+            becomeIdle()
+            return
+        }
+        activity = Activity.BREED
+        targetActivity = Activity.IDLE
+        pet.setPosture(null)
+    }
+
+    /** Na caixa: fica até a caixa liberar ([releaseFromNest]); se ela sumiu ou não o conta mais, sai sozinho. */
+    private fun tickBreed() {
+        val nest = room.itemManager.items[targetItemId]
+        if (nest == null || BreedingNestItemInteractor.of(nest)?.contains(nest, pet) != true) releaseFromNest()
+    }
+
+    /** A caixa liberou (cruzou, cancelou, prazo vencido, par saiu de vez): volta a ser livre, sem avisar a caixa. */
+    fun releaseFromNest() {
+        if (activity != Activity.BREED) return
+        activity = Activity.IDLE
+        targetItemId = 0
+        targetActivity = Activity.IDLE
+        ticksLeft = randomIdle()
+    }
+
+    // endregion
 
     /** Carinho: fica feliz (a XP vem do [RoomPet.addExperience] no handler). */
     fun onScratched() {
@@ -766,6 +841,9 @@ class PetAI(private val pet: RoomPet) {
         const val FOOD_NUTRITION = 40
         const val WATER_NUTRITION = 50
         const val SCRATCH_HAPPINESS = 10
+
+        /** Abaixo disso o mascote está triste e não aceita cruzar. */
+        const val BREED_MIN_HAPPINESS = 30
 
         const val EAT_TICKS = 8
         const val DRINK_TICKS = 6

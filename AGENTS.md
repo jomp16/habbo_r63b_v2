@@ -177,6 +177,14 @@ A new client variable that points at a production endpoint the client WRITES to 
 - Only send postures/gestures the pet asset has (`dog.swf`: postures `std sit lay beg ded jmp pla spk eat snf scr rdy
   bnd`, gestures `gst` `sml sad agr puz joy crz eyb mis srp tng wav`; no `slp`/`drk`). Horse assets differ.
 - `PetInfo` is one date-branched `@Response` (figure string until 2011-08-17, stable since 2012-04-18).
+- **Breeding nests** (`pet_breeding_*`, `BreedingNestItemInteractor`, `docs/PLAN_PET_BREEDING.md`): command 46 walks the
+  pet onto its species' nest; with both parents in it the NEST OWNER gets `PET_BREEDING_CONFIRM_REQUEST`. The baby is
+  born IN THE ROOM on the nest tile (the client looks it up there for `PET_BREEDING_NEST_SUCCESS`), `origin = 'breeding'`.
+  Rarity list order is epic → common (client index 0 = epic); `breedId` = baby palette (`pet_breeding_races`).
+  2641/2194 (`PetBreeding`/`PetBreedingResult`) belong to monster plants, not nests. Breeding costs
+  `PetBreeding.ENERGY_PERCENT` of max energy per parent; the baby obeys `PetLimits.birthError` (room cap / owner cap).
+  The client's "allow breeding" checkbox (`toggle_breeding_permission`) is monster-plant-only, not for nest pets.
+  Room pet caps live in `PetLimits` (placing and birth).
 
 ## SnowStorm (Game2 / SnowWar)
 

@@ -23,6 +23,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import ovh.rwx.habbo.HabboServer
 import ovh.rwx.habbo.database.pet.PetDao
+import ovh.rwx.habbo.database.writebehind.WriteBehindManager
+import ovh.rwx.habbo.database.writebehind.WriteKey
 import ovh.rwx.habbo.game.user.HabboSession
 
 /**
@@ -62,6 +64,22 @@ object PetAchievements {
                 HabboServer.habboGame.achievementManager.progress(
                     HabboServer.habboSessionManager.getHabboSessionById(ownerId), ownerId, group,
                     PetDao.countDistinctRaces(ownerId, petType), accumulate = false
+                )
+            }
+        }
+    }
+
+    /**
+     * Filhote nascido numa caixa de criação: só a recontagem de cores do `ACH_*Breeder` (o cruzado não conta no
+     * ACH_PetLover). A contagem lê o banco, então entra na fila do próprio filhote, depois do INSERT dele.
+     */
+    fun onPetBred(ownerId: Int, baby: PetData) {
+        val group = BREEDER_GROUPS[baby.type] ?: return
+        WriteBehindManager.queue(WriteKey.pet(baby.id)) {
+            HabboServer.applicationScope.launch(Dispatchers.IO) {
+                HabboServer.habboGame.achievementManager.progress(
+                    HabboServer.habboSessionManager.getHabboSessionById(ownerId), ownerId, group,
+                    PetDao.countDistinctRaces(ownerId, baby.type), accumulate = false
                 )
             }
         }
