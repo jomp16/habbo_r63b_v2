@@ -37,8 +37,28 @@ object PetDao {
             .groupBy { it.petType }
     }
 
-    fun insertPet(userId: Int, name: String, type: Int, race: Int, color: String): Int {
+    fun insertPet(userId: Int, name: String, type: Int, race: Int, color: String): PetData {
         val petId = petSequence.nextId()
+        val pet = PetData(
+            id = petId,
+            userId = userId,
+            roomId = 0,
+            name = name,
+            race = race,
+            type = type,
+            color = color,
+            happiness = 100,
+            experience = 0,
+            energy = 100,
+            hunger = 0,
+            thirst = 0,
+            respect = 0,
+            createdAt = System.currentTimeMillis() / 1000,
+            x = 0,
+            y = 0,
+            z = 0.0,
+            rot = 0,
+        )
         WriteBehindManager.queue(WriteKey.pet(petId)) {
             db {
                 update(
@@ -47,7 +67,7 @@ object PetDao {
                 )
             }
         }
-        return petId
+        return pet
     }
 
     fun getPetById(petId: Int): PetData? = db {

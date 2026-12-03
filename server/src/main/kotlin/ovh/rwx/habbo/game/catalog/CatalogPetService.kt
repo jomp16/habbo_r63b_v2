@@ -60,15 +60,11 @@ class CatalogPetService {
         }
 
         // Falhou depois da cobrança: devolve o valor
-        val petId = try {
+        val petData = try {
             PetDao.insertPet(habboSession.userInformation.id, petName, petType, petRace, petColor)
         } catch (e: Throwable) {
             CurrencyService.refund(habboSession, price)
             throw e
-        }
-        val petData = PetDao.getPetById(petId) ?: run {
-            CurrencyService.refund(habboSession, price)
-            return
         }
 
         habboSession.habboInventory.addPet(petData, openInventory = true)
@@ -78,7 +74,7 @@ class CatalogPetService {
         habboSession.sendResponse(
             Outgoing.INVENTORY_UNSEEN_ITEMS,
             OutgoingR63A.INVENTORY_UNSEEN_ITEMS,
-            UnseenItemsData.single(UnseenItemCategory.PET, listOf(petId))
+            UnseenItemsData.single(UnseenItemCategory.PET, listOf(petData.id))
         )
         habboSession.sendResponse(Outgoing.PET_BOUGHT_NOTIFICATION, null, petData, false)
         habboSession.sendResponse(
