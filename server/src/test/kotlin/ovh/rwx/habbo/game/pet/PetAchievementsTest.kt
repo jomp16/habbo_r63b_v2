@@ -41,4 +41,21 @@ class PetAchievementsTest {
             PetAchievements.BREEDER_GROUPS
         )
     }
+
+    @Test
+    fun `backfill de colecionadores pega o melhor quarto e ignora plantas mortas`() {
+        val roomA = listOf(
+            MonsterPlantExtraData(mpType = 1, mpColor = 0),
+            MonsterPlantExtraData(mpType = 2, mpColor = 0),
+            MonsterPlantExtraData(mpType = 3, mpColor = 1, isDead = true),
+        )
+        val roomB = listOf(
+            MonsterPlantExtraData(mpType = 1, mpColor = 2),
+            MonsterPlantExtraData(mpType = 1, mpColor = 3),
+            MonsterPlantExtraData(mpType = 1, mpColor = 4),
+        )
+        assertEquals(0 to 0, PetAchievements.bestPlantCollection(emptyMap()))
+        // roomA: 2 formas vivas, 1 cor viva; roomB: 1 forma viva, 3 cores vivas -> melhor por dimensão = (2, 3)
+        assertEquals(2 to 3, PetAchievements.bestPlantCollection(mapOf(10 to roomA, 20 to roomB)))
+    }
 }

@@ -145,6 +145,14 @@ object PetDao {
         ) ?: 0
     }
 
+    /** Plantas monstro do usuário colocadas em salas (backfill de ACH_MonsterPlantShape/ColorCollector). */
+    fun getPlacedMonsterPlantsByUserId(userId: Int): List<PetData> = db {
+        query<PetDataDto>(
+            "SELECT * FROM `users_pets` WHERE `user_id` = :user_id AND `type` = :type AND `room_id` IS NOT NULL",
+            mapOf("user_id" to userId, "type" to ovh.rwx.habbo.game.pet.MonsterPlants.TYPE)
+        ).map { it.toDomain() }
+    }
+
     fun savePet(pet: PetData) = WriteBehindManager.queue(WriteKey.pet(pet.id)) {
         db {
         update(

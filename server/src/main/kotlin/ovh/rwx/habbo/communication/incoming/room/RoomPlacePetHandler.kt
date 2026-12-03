@@ -77,6 +77,9 @@ class RoomPlacePetHandler {
         PetDao.savePet(petData)
 
         room.userManager.addPet(petData)
+        if (petData.isMonsterPlant) {
+            ovh.rwx.habbo.game.pet.MonsterPlantCare.onCollectionChanged(room, userId)
+        }
     }
 
     private fun isFree(room: Room, tile: Vector2): Boolean =

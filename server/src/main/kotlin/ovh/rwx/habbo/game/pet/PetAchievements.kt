@@ -149,6 +149,17 @@ object PetAchievements {
     /** Níveis treinados de todos os mascotes: o nível 1 vem de graça, então cada um conta `nível - 1`. */
     fun trainedLevels(experiences: List<Int>): Int = experiences.sumOf { PetLevel.getLevel(it) - 1 }
 
+    /** Melhor contagem de formas e cores distintas vivas do usuário em um mesmo quarto (backfill dos colecionadores). */
+    fun bestPlantCollection(plantsByRoom: Map<Int, List<MonsterPlantExtraData>>): Pair<Int, Int> {
+        var maxShapes = 0
+        var maxColors = 0
+        for (plants in plantsByRoom.values) {
+            maxShapes = maxOf(maxShapes, MonsterPlants.distinctShapes(plants))
+            maxColors = maxOf(maxColors, MonsterPlants.distinctColors(plants))
+        }
+        return maxShapes to maxColors
+    }
+
     /**
      * Backfill no login (já em IO): o que deriva dos mascotes no banco. `accumulate = false` só sobe, então nunca
      * desfaz o que os gatilhos ao vivo somaram.
@@ -161,5 +172,11 @@ object PetAchievements {
         BREEDER_GROUPS.forEach { (type, group) ->
             manager.progress(session, group, PetDao.countDistinctRaces(userId, type), accumulate = false)
         }
+        val plantsByRoom = PetDao.getPlacedMonsterPlantsByUserId(userId)
+            .groupBy({ it.roomId }, { it.monsterPlantData })
+            .mapValues { (_, list) -> list.filterNotNull() }
+        val (shapes, colors) = bestPlantCollection(plantsByRoom)
+        if (shapes > 0) manager.progress(session, "ACH_MonsterPlantShapeCollector", shapes, accumulate = false)
+        if (colors > 0) manager.progress(session, "ACH_MonsterPlantColorCollector", colors, accumulate = false)
     }
 }
