@@ -29,6 +29,7 @@ import ovh.rwx.habbo.database.item.ItemDao
 import ovh.rwx.habbo.database.pet.PetDao
 import ovh.rwx.habbo.game.item.InteractionType
 import ovh.rwx.habbo.game.item.room.RoomItem
+import ovh.rwx.habbo.game.pet.HorseJumping
 import ovh.rwx.habbo.game.pet.PetAI
 import ovh.rwx.habbo.game.pet.PetAchievements
 import ovh.rwx.habbo.game.pet.PetAssets
@@ -74,11 +75,17 @@ class RoomPet(
      */
     private var riderStep: Vector2? = null
 
-    /** O cavaleiro decidiu o próximo passo: o cavalo anuncia o mesmo `mv`. */
+    /**
+     * O cavaleiro decidiu o próximo passo: o cavalo anuncia o mesmo `mv`. Cruzando um obstáculo ([HorseJumping]) ele
+     * pula: `jmp` do passo que entra até o que sai (o client desenha a última postura da lista, e o `mv` vai primeiro).
+     */
     fun followRider(step: Vector2, rotation: Int) {
         val z = room.roomGamemap.getAbsoluteHeight(step)
+        val obstacle = HorseJumping.obstacleAt(room, step)
+        val jumping = obstacle != null && (statusMap.containsKey(JUMP_POSTURE) ||
+            HorseJumping.crossing(obstacle.affectedTiles, currentVector3.vector2, step) != null)
         riderStep = step
-        setPosture(null)
+        setPosture(if (jumping) JUMP_POSTURE else null)
         addStatus("mv", "${step.x},${step.y},$z")
         bodyRotation = rotation
         headRotation = rotation
@@ -116,6 +123,8 @@ class RoomPet(
             removeStatus("mv")
             updateNeeded = true
         }
+        // parou (pouso bloqueado, desmontou em cima): não fica pulando parado
+        if (!rider.walking && statusMap.containsKey(JUMP_POSTURE)) setPosture(null)
         val target = rider.currentVector3.vector2
         if (currentVector3.vector2 != target && !rider.walking) {
             val old = currentVector3.vector2
@@ -301,5 +310,8 @@ class RoomPet(
 
     companion object {
         private const val GESTURE_MS = 3000
+
+        /** Postura de pulo do horse.swf (o asset também tem `jmp-in`/`jmp-out`). */
+        private const val JUMP_POSTURE = "jmp"
     }
 }

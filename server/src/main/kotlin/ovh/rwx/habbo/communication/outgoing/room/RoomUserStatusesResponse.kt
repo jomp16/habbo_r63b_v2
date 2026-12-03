@@ -48,7 +48,11 @@ class RoomUserStatusesResponse {
                 }
                 val stringBuilder = StringBuilder("/")
 
-                it.statusMap.entries.filter { mutableEntry -> mutableEntry.key.isNotBlank() }.forEach { mutableEntry ->
+                // `mv` primeiro: o client fica com a ÚLTIMA postura da lista (RoomMessageHandler, o `mv` não tem
+                // prioridade), então uma postura explícita junto do movimento (o `jmp` do cavalo pulando) vence. A
+                // ordem do ConcurrentHashMap é a do hash, não a de inserção.
+                it.statusMap.entries.filter { mutableEntry -> mutableEntry.key.isNotBlank() }
+                    .sortedByDescending { mutableEntry -> mutableEntry.key == "mv" }.forEach { mutableEntry ->
                     stringBuilder.append(mutableEntry.key)
 
                     if (mutableEntry.value.second.isNotBlank()) stringBuilder.append(' ').append(mutableEntry.value.second)

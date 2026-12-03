@@ -107,6 +107,7 @@ object HorseRiding {
         val pet = user.ridingPet ?: return
         val room = user.room
         user.ridingPet = null
+        user.horseJumpStreak = 0
         pet.rider = null
         pet.petData.ridden = false
         pet.ai.onDismounted()

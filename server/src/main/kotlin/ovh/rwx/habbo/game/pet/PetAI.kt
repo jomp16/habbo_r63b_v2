@@ -120,7 +120,101 @@ class PetAI(private val pet: RoomPet) {
             saveCounter = 0
             pet.save()
         }
-        if (data.energy <= 0) pet.rider?.let { HorseRiding.dismount(it) }
+        if (data.energy <= 0) {
+            pet.rider?.let { HorseRiding.dismount(it) }
+            return
+        }
+        tickRiddenWill()
+    }
+
+    /**
+     * Montado com o cavaleiro parado, o cavalo anda sozinho e leva o cavaleiro junto (guia "Conquistas | Mascotes":
+     * o "upador" de pulos é só o cavalo montado num cercado com obstáculo, comida, água e brinquedo, e ele "para de
+     * pular" quando a energia zera): com sede ou fome vai à água/comida, às vezes ao brinquedo, senão passeia. Quem anda
+     * é o cavaleiro ([RoomUser.moveTo], sem `actingItem`: o clique no pote é o "encher" do dono), então o pulo nos
+     * obstáculos e o cavalo acompanhando funcionam como numa caminhada pedida pelo usuário.
+     *
+     * Estado: [targetActivity] = o que fazer ao chegar (ROAM = só passear; IDLE = nada pendente), [targetItemId] o
+     * mobi e [ticksLeft] a espera até a próxima vontade; os três já vão no handoff ([captureHandoff]).
+     */
+    private fun tickRiddenWill() {
+        val rider = pet.rider ?: return
+        if (walkGrace > 0) {
+            walkGrace--
+            return
+        }
+        if (rider.walking) {
+            // o cavaleiro está conduzindo: a vontade do cavalo espera ele parar
+            if (targetActivity == Activity.IDLE) ticksLeft = randomRiddenIdle()
+            return
+        }
+        if (targetActivity != Activity.IDLE) {
+            arriveRidden()
+            return
+        }
+        if (--ticksLeft > 0) return
+        decideRidden(rider)
+    }
+
+    private fun decideRidden(rider: RoomUser) {
+        ticksLeft = randomRiddenIdle()
+        val wanted = when {
+            data.thirst >= THIRSTY -> nearestItem(InteractionType.PET_DRINK) { usable(it, InteractionType.PET_DRINK) }
+                ?.let { it to Activity.DRINK }
+
+            data.hunger >= HUNGRY -> nearestItem(InteractionType.PET_FOOD)?.let { it to Activity.EAT }
+            Random.nextInt(3) == 0 && data.energy > data.maxEnergy / 2 ->
+                nearestItem(InteractionType.PET_TOY)?.let { it to Activity.PLAY }
+
+            else -> null
+        }
+        if (wanted != null) {
+            val (item, then) = wanted
+            targetItemId = item.id
+            targetActivity = then
+            if (isNear(item)) arriveRidden() else riderWalk(rider, item.position.vector2)
+            return
+        }
+        val tile = randomFreeTile() ?: return
+        targetActivity = Activity.ROAM
+        riderWalk(rider, tile)
+    }
+
+    private fun riderWalk(rider: RoomUser, target: Vector2) {
+        if (rider.moveTo(target.x, target.y)) {
+            walkGrace = WALK_GRACE_TICKS
+        } else {
+            targetItemId = 0
+            targetActivity = Activity.IDLE
+        }
+    }
+
+    /** A caminhada que o cavalo pediu acabou: usa o mobi se chegou ao lado (o cavaleiro pode ter mudado o rumo). */
+    private fun arriveRidden() {
+        val item = room.itemManager.items[targetItemId]
+        val then = targetActivity
+        targetItemId = 0
+        targetActivity = Activity.IDLE
+        ticksLeft = randomRiddenIdle()
+        if (item == null || !isNear(item)) return
+
+        when (then) {
+            Activity.EAT -> eat(item)
+            Activity.DRINK -> if (!isEmptyBowl(item)) drink(item)
+            Activity.PLAY -> {
+                changeHappiness(10)
+                data.energy = (data.energy - data.maxEnergy * 5 / 100).coerceAtLeast(0)
+                say(PetVocals.Category.PLAYING)
+                pet.gesture("joy", "sml")
+            }
+
+            else -> {}
+        }
+    }
+
+    private fun isNear(item: RoomItem): Boolean {
+        val pos = pet.currentVector3
+        return item.affectedTiles.any { abs(it.x - pos.x) <= 1 && abs(it.y - pos.y) <= 1 }
     }
 
     /** Alguém vem montar: fica parado em pé até ele chegar (o Arcturus segura o cavalo com `setWalkTimeOut`). */
@@ -691,5 +785,8 @@ class PetAI(private val pet: RoomPet) {
         const val RIDING_ENERGY_PERCENT = 2
 
         private fun randomIdle() = Random.nextInt(6, 20)
+
+        /** Montado e parado, o cavalo espera 3–8 s antes de seguir a própria vontade. */
+        private fun randomRiddenIdle() = Random.nextInt(6, 16)
     }
 }

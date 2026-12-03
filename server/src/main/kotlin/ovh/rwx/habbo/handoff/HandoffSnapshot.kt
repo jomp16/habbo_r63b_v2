@@ -155,6 +155,8 @@ data class EntityStateSnapshot(
     val typing: Boolean = false,
     val danceId: Int = 0,
     val handItem: Int = 0,
+    /** Pulos de cavalo limpos seguidos (RoomUser). */
+    val horseJumpStreak: Int = 0,
 )
 
 data class RoomUserSnapshot(

@@ -89,6 +89,18 @@ object PetAchievements {
         if (riderId != petData.userId) progressOwner(petData.userId, "ACH_HorseRent", 1)
     }
 
+    /**
+     * Pulo num obstáculo: o cavaleiro conta todo pulo (ACH_HorseJumping) e a sequência de limpos
+     * (ACH_HorseConsecutiveJumpsCount, valor absoluto: só sobe); o dono do quarto "sedia" o pulo
+     * (ACH_RoomHorseJumpCount), mesmo offline. O cavaleiro está online: vai direto, como o ACH_LegDay.
+     */
+    fun onHorseJump(rider: HabboSession, roomOwnerId: Int, cleanStreak: Int) {
+        val manager = HabboServer.habboGame.achievementManager
+        manager.progress(rider, "ACH_HorseJumping", 1)
+        if (cleanStreak > 0) manager.progress(rider, "ACH_HorseConsecutiveJumpsCount", cleanStreak, accumulate = false)
+        if (roomOwnerId > 0) progressOwner(roomOwnerId, "ACH_RoomHorseJumpCount", 1)
+    }
+
     /** Níveis treinados de todos os mascotes: o nível 1 vem de graça, então cada um conta `nível - 1`. */
     fun trainedLevels(experiences: List<Int>): Int = experiences.sumOf { PetLevel.getLevel(it) - 1 }
 

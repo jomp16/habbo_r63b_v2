@@ -51,6 +51,7 @@ enum class InteractionType(val type: String) {
     GIFT("gift"),
     GROUP_ITEM("gld_item"),
     HABBO_WHEEL("habbowheel"),
+    HORSE_OBSTACLE("obstacle"),
     JUKEBOX("jukebox"),
     LOVE_SHUFFLER("loveshuffler"),
     MANNEQUIN("mannequin"),

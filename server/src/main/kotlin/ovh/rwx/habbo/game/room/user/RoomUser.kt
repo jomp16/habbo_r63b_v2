@@ -28,6 +28,7 @@ import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.RoomChatMessageBubbles
 import ovh.rwx.habbo.game.room.RoomChatType
 import ovh.rwx.habbo.game.room.tasks.UserChatTask
+import ovh.rwx.habbo.handoff.EntityStateSnapshot
 import ovh.rwx.habbo.game.user.HabboSession
 import ovh.rwx.habbo.util.Vector2
 import ovh.rwx.habbo.util.Vector3
@@ -57,7 +58,18 @@ class RoomUser(
     /** Cavalo em que está montado ([ovh.rwx.habbo.game.pet.HorseRiding]); anda 1 acima do chão e o cavalo acompanha. */
     var ridingPet: RoomPet? = null
 
+    /** Pulos limpos seguidos montado ([ovh.rwx.habbo.game.pet.HorseJumping]); zera ao derrubar ou desmontar. */
+    var horseJumpStreak: Int = 0
+
     override val stepHeightOffset: Double get() = if (ridingPet != null) RIDER_HEIGHT else 0.0
+
+    override fun captureHandoffState(): EntityStateSnapshot =
+        super.captureHandoffState().copy(horseJumpStreak = horseJumpStreak)
+
+    override fun restoreHandoffState(state: EntityStateSnapshot) {
+        super.restoreHandoffState(state)
+        horseJumpStreak = state.horseJumpStreak
+    }
 
     override fun onStepPlanned(step: Vector2) {
         ridingPet?.followRider(step, bodyRotation)
