@@ -8,7 +8,7 @@ Sobe toda a stack localmente sem tocar em produção:
 
 1. **MariaDB local** (`habbo-dev-mariadb` via `dev_db.sh`)
 2. **Proxy SWF/API leve** ([dev_swf_proxy.go](dev_swf_proxy.go), em `127.0.0.1:8081`):
-   - Encaminha `/api/v1/*` (incluindo `/api/v1/banner` da era `supersecret`, `habbo-imaging`, `status`, `admin`) e `/api/camera/*` para o emulador local (`web_port`, ex.: `127.0.0.1:30003`).
+   - Encaminha `/api/v1/*` (exceto `/api/v1/habbo-imaging/*`, que vai para o upstream) e `/api/camera/*` para o emulador local (`web_port`, ex.: `127.0.0.1:30003`).
    - Serve `/crossdomain.xml` permissivo para Flash/Ruffle.
    - Reescreve `https://swf.habbo.rwx.ovh` → `http://127.0.0.1:8081` em `external_variables` e `external_override_variables`, injetando `hotelview.banner.url=http://127.0.0.1:8081/api/v1/banner`.
    - Faz proxy somente-leitura do restante (`/gordon/`, `/c_images/`, XMLs) para o upstream.

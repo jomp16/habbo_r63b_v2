@@ -94,8 +94,9 @@ func main() {
 	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		p := r.URL.Path
 
-		// 1. Local emulator API (banner supersecret, habbo-imaging, status, admin, camera)
-		if strings.HasPrefix(p, "/api/v1/") || p == "/api/v1" || strings.HasPrefix(p, "/api/camera/") {
+		// 1. Local emulator API (banner supersecret, status, admin, camera).
+		// /api/v1/habbo-imaging/* falls through to upstream (step 4, read-only), where habbo-render serves it.
+		if !strings.HasPrefix(p, "/api/v1/habbo-imaging/") && (strings.HasPrefix(p, "/api/v1/") || p == "/api/v1" || strings.HasPrefix(p, "/api/camera/")) {
 			emuProxy.ServeHTTP(w, r)
 			return
 		}
