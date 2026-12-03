@@ -49,7 +49,7 @@ class PetInfoResponse {
     fun response(habboResponse: HabboResponse, petData: PetData, viewingUserId: Int) {
         val horse = petData.horseData
         val plant = petData.monsterPlantData
-        val now = System.currentTimeMillis() / 1000
+        val now = ovh.rwx.habbo.game.pet.MonsterPlantCare.clock()
         // planta: a "energia" é o bem-estar (o client só mostra "Tratar" com energy/energyMax < 0.98 e energy > 0)
         val wellBeing = plant?.let { MonsterPlants.remainingWellBeingSeconds(it, now) } ?: 0
         val maxWellBeing = plant?.let { MonsterPlants.maxWellBeingSeconds(it, now) } ?: 0

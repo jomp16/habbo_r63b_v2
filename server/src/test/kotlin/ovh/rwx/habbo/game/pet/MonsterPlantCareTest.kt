@@ -327,10 +327,34 @@ class MonsterPlantCareTest : WiredHarness() {
         assertEquals(5, plant.petData.y)
 
         // adubar depois de mover mantém a planta no tile novo
+        assertEquals(1, plant.petData.level)
         val fert = item(701, "mnstr_fert", 5, 6).also { it.userId = 1 }
         assertTrue(MonsterPlantCare.useProduct(alice, plant, fert, PetProduct.PlantFertilizer(MonsterPlants.TYPE)))
         assertEquals(5, plant.currentVector3.x)
         assertEquals(5, plant.currentVector3.y)
         assertEquals(MonsterPlants.ADULT_LEVEL, plant.petData.level)
+    }
+
+    @Test
+    fun `colocar planta nova do inventario ja manda postura grw1 antes do primeiro tick`() {
+        alice.roomOpened = true
+        val statusesAtBroadcast = mutableListOf<Set<String>>()
+        every {
+            handler.invokeResponse(alice.habboSession, Outgoing.ROOM_USERS_STATUSES, *anyVararg())
+        } answers {
+            val varargs = thirdArg<Array<*>>()
+            @Suppress("UNCHECKED_CAST")
+            val entities = varargs[0] as Collection<RoomPet>
+            statusesAtBroadcast += entities.single().statusMap.keys.toSet()
+            null
+        }
+
+        val data = pet(9, 1).apply {
+            x = 4; y = 4
+            extraDataJson = PetData.encodeExtraData(MonsterPlants.create(now, Random(9), rarity = 5))
+        }
+        room.userManager.addPet(data)
+
+        assertEquals(listOf(setOf("grw1")), statusesAtBroadcast)
     }
 }

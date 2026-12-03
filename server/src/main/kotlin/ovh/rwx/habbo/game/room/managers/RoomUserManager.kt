@@ -31,6 +31,7 @@ import ovh.rwx.habbo.communication.outgoing.room.RoomRightLevelData
 import ovh.rwx.habbo.database.pet.PetDao
 import ovh.rwx.habbo.database.room.RoomDao
 import ovh.rwx.habbo.game.pet.HorseRiding
+import ovh.rwx.habbo.game.pet.MonsterPlantCare
 import ovh.rwx.habbo.game.pet.PetData
 import ovh.rwx.habbo.game.room.RightData
 import ovh.rwx.habbo.game.room.Room
@@ -145,6 +146,7 @@ class RoomUserManager(private val room: Room) {
 
         entities[virtualId] = roomPet
         room.roomGamemap.addRoomEntity(roomPet, roomPet.currentVector3.vector2)
+        MonsterPlantCare.prepareForRoom(roomPet)
 
         // Broadcast to all users
         room.sendResponse(Outgoing.ROOM_USERS, OutgoingR63A.ROOM_USERS, listOf(roomPet))

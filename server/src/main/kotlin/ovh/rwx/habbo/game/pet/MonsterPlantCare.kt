@@ -101,7 +101,6 @@ object MonsterPlantCare {
 
         room.userManager.addPet(pet)
         val roomPet = room.userManager.getPet(pet.id) ?: return null
-        tick(roomPet)
         onCollectionChanged(room, ownerId)
         return roomPet
     }
@@ -109,6 +108,22 @@ object MonsterPlantCare {
     /** Raridade da semente de cruzamento (`extra_data` = o número); vazio ou outro valor = sorteada. */
     fun seedRarity(extraData: String): Int? =
         extraData.trim().toIntOrNull()?.takeIf { it in 0..MonsterPlants.MAX_RARITY }
+
+    /**
+     * Prepara a planta antes do broadcast de entrada (`ROOM_USERS` + `ROOM_USERS_STATUSES`): aplica morte vencida e já
+     * preenche a postura (`grw1`..`grw6` / `rip`) no `statusMap`, para não sair `//` (`std` crescida) até o próximo tick.
+     */
+    fun prepareForRoom(pet: RoomPet) {
+        val plant = pet.petData.monsterPlantData ?: return
+        val now = now()
+        if (MonsterPlants.shouldDie(plant, now)) {
+            MonsterPlants.die(plant)
+            pet.save()
+            PetAchievements.onPlantDied(pet.petData.userId)
+        }
+        pet.setPosture(MonsterPlants.posture(plant, now))
+        pet.updateNeeded = false
+    }
 
     // endregion
 

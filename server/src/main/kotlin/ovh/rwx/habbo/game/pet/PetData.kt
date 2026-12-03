@@ -51,7 +51,7 @@ data class PetData(
 
     /** Nível de treino (XP); a planta monstro não treina: o nível dela é o estágio de crescimento (1..7). */
     val level: Int
-        get() = monsterPlantData?.let { MonsterPlants.level(it, System.currentTimeMillis() / 1000) }
+        get() = monsterPlantData?.let { MonsterPlants.level(it, MonsterPlantCare.clock()) }
             ?: PetLevel.getLevel(experience)
 
     /** Nível máximo no PetInfo: 7 para a planta (o client só deixa cruzar com `level == levelMax`). */

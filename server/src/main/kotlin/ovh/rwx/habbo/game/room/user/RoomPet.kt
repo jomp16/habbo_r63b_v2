@@ -283,7 +283,7 @@ class RoomPet(
     override fun serializeHabboResponse(habboResponse: HabboResponse, vararg params: Any) {
         val horse = petData.horseData
         val plant = petData.monsterPlantData
-        val now = System.currentTimeMillis() / 1000
+        val now = MonsterPlantCare.clock()
 
         habboResponse.apply {
             writeInt(petData.id)
