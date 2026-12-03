@@ -19,13 +19,18 @@
 
 package ovh.rwx.habbo.game.catalog
 
+import ovh.rwx.habbo.communication.HabboVersion
+
+/** Unidades cobradas ([paid]) e entregues ([delivered]) de uma compra em lote. */
+data class BulkPurchase(val paid: Int, val delivered: Int)
+
 object CatalogDiscount {
     const val BULK_DISCOUNT_BATCH_SIZE = 6
 
     /**
      * Calcula a quantidade de mobílias gratuitas concedidas na compra em lote (bulk discount).
      *
-     * Fórmula oficial do Habbo:
+     * Fórmula oficial do Habbo (`getDiscountItemsCount` no AS3):
      * - A cada lote de 6 itens, ganha 1 grátis (ex: 6 -> 1 grátis, 12 -> 2 grátis).
      * - Bônus intermediário se o resto do lote for 5 (falta apenas 1 para o próximo lote).
      * - Bônus adicionais de patamares para compras grandes (>= 40 itens e >= 99 itens).
@@ -44,8 +49,23 @@ object CatalogDiscount {
     }
 
     /**
-     * Retorna a quantidade líquida a pagar após aplicar o desconto em lote.
+     * Retorna a quantidade líquida a pagar no modo clássico (desconto no preço).
      */
     fun calculateTotalToPay(amount: Int): Int =
         (amount - calculateFreeAmount(amount)).coerceAtLeast(1)
+
+    /**
+     * Resolve cobrança e entrega conforme a era do client:
+     * - Até 2016 (`calculateBundlePrice` = `price * (amount - free)`): paga `amount - free`, recebe `amount`.
+     * - A partir de 2021-04 (`calculateBundlePrice` = `price * amount`, UI "+ N grátis"): paga `amount`, recebe `amount + free`.
+     */
+    fun resolve(amount: Int, version: HabboVersion, allowDiscount: Boolean = true): BulkPurchase {
+        if (!allowDiscount || amount < BULK_DISCOUNT_BATCH_SIZE) return BulkPurchase(amount, amount)
+        val free = calculateFreeAmount(amount)
+        return if (version.isVersionAtLeast(2021, 4, 9)) {
+            BulkPurchase(paid = amount, delivered = amount + free)
+        } else {
+            BulkPurchase(paid = (amount - free).coerceAtLeast(1), delivered = amount)
+        }
+    }
 }

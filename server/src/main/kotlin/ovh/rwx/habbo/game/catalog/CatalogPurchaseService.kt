@@ -43,14 +43,14 @@ internal data class ChargedCreation<T>(val result: T, val limitedNumbers: List<I
 class CatalogPurchaseService {
 
     fun purchase(habboSession: HabboSession, catalogItem: CatalogItem, extraData: String, amount: Int) {
-        // 2. Cálculo do total com desconto em lote (bulk discount)
-        val totalAmountToPurchase = CatalogDiscount.calculateTotalToPay(amount)
+        // 2. Cálculo do total com desconto em lote (desconto no preço até 2016; itens bônus a partir de 2021-04)
+        val bulk = CatalogDiscount.resolve(amount, habboSession.habboVersion, allowDiscount = !catalogItem.limited)
 
         // 1, 3 e 4. Disponibilidade/HC, saldo e estoque LTD (responde o erro ao client quando recusa)
-        if (!ensurePurchasable(habboSession, catalogItem, catalogItem.price, totalAmountToPurchase)) return
+        if (!ensurePurchasable(habboSession, catalogItem, catalogItem.price, bulk.paid)) return
 
         // 5. Construção (pura) das instâncias de mobílias a comprar; pedido inválido não cobra nem reserva nada
-        val requested = buildPurchaseDataList(habboSession, catalogItem, extraData, amount)
+        val requested = buildPurchaseDataList(habboSession, catalogItem, extraData, bulk.delivered)
         if (requested.isEmpty()) {
             habboSession.sendHabboResponse(Outgoing.CATALOG_PURCHASE_ERROR, 0)
             return
@@ -59,7 +59,7 @@ class CatalogPurchaseService {
         // 5b, 6. Estoque LTD + cobrança atômica + persistência dos itens (estorna se criar falhar); se algo recusa,
         // a resposta de erro já foi enviada
         val charged = chargeAndCreate(
-            habboSession, catalogItem, catalogItem.price, totalAmountToPurchase, requested
+            habboSession, catalogItem, catalogItem.price, bulk.paid, requested
         ) { numbered, created -> createItems(habboSession.userInformation.id, catalogItem, numbered, created) } ?: return
         val userItems = charged.result
 
