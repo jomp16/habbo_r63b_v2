@@ -261,12 +261,19 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
 
         resetCounters()
         initialize()
-        roomGamemap.clearEntities()
-        // os mascotes carregados pelo initialize() já são entidades da sala: voltam ao gamemap (colisão e caminhada)
-        userManager.entities.values.filterIsInstance<RoomPet>()
-            .forEach { roomGamemap.addRoomEntity(it, it.currentVector3.vector2) }
+        restorePetsToGamemap()
 
         launchLoopJob()
+    }
+
+    /**
+     * Os mascotes são entidades da sala desde o initialize() e continuam nela quando ela descarrega ([stopLoop]): o
+     * gamemap é refeito do zero e só eles voltam (colisão e caminhada); os usuários entram depois pelo join.
+     */
+    internal fun restorePetsToGamemap() {
+        roomGamemap.clearEntities()
+        userManager.entities.values.filterIsInstance<RoomPet>()
+            .forEach { roomGamemap.addRoomEntity(it, it.currentVector3.vector2) }
     }
 
     // region Handoff (seamless deploy)
@@ -471,8 +478,15 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
         tradeManager.clearAllTrades()
         gameManager.unload()
 
-        userManager.entities.values.toList().forEach {
-            userManager.removeEntity(it, notifyClient = true, kickNotification = true)
+        // Os mascotes FICAM como entidades da sala (só param e são gravados): a sala continua em memória com
+        // initialized=true, então o startLoop() não os recarrega do banco, só os devolve ao gamemap. Removê-los aqui
+        // os sumia da sala até o emulador reiniciar (o banco ainda dizia room_id = esta sala).
+        val (pets, others) = userManager.entities.values.toList().partition { it is RoomPet }
+        others.forEach { userManager.removeEntity(it, notifyClient = true, kickNotification = true) }
+        pets.forEach { pet ->
+            pet as RoomPet
+            if (pet.walking) pet.stopWalking()
+            if (!roomData.virtual) pet.save()
         }
 
         // Baús: encerra trades de depósito pendentes (estado aberto é efêmero, banco sempre fechado)
@@ -662,8 +676,13 @@ class Room(val roomData: RoomData, var roomModel: RoomModel) : IHabboResponseSer
 
             val tickStart = System.nanoTime()
             entity.processTick()
-            logSlowSection("entity.processTick ${entity.javaClass.simpleName}#${entity.virtualID}", tickStart)
+            logSlowSection("entity.processTick ${entity.javaClass.simpleName}#${entity.virtualID}", tickStart)        }
 
+        // Só depois de TODOS os ticks: uma entidade muda outra no próprio tick (o cavaleiro decide o passo e o cavalo
+        // anuncia o mesmo `mv` em RoomPet.followRider). Recolhendo logo após cada processTick, o cavalo que viesse antes
+        // do cavaleiro no mapa (a ordem é a dos virtualIDs, sorteados) só mandava o `mv` no tick seguinte: um passo
+        // (500 ms) atrás do avatar.
+        for (entity in entities) {
             if (entity.updateNeeded) {
                 needingUpdate.add(entity)
                 entity.updateNeeded = false

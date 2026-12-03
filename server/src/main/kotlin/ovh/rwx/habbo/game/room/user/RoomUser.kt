@@ -63,6 +63,10 @@ class RoomUser(
         ridingPet?.followRider(step, bodyRotation)
     }
 
+    override fun onStoppedWalking() {
+        ridingPet?.syncWithRider(this)
+    }
+
     override fun onMovementStepCommitted() {
         ridingPet?.commitRiderStep()
         HabboGame.instance?.achievementManager?.progress(habboSession, "ACH_LegDay", 1, accumulate = true)

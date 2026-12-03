@@ -534,7 +534,11 @@ abstract class RoomEntity(
 
         room.roomGamemap.getHighestItem(currentVector3.vector2)?.let { addEntityStatuses(it) }
         updateNeeded = true
+        onStoppedWalking()
     }
+
+    /** Parou de andar (chegou, foi bloqueado ou interrompido): quem acompanha a entidade, como o cavalo montado, para junto. */
+    protected open fun onStoppedWalking() {}
 
     private fun calculatePath() {
         if (objectiveVector2 == null) return

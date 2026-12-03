@@ -334,7 +334,8 @@ internal object DebugToolset {
         val tm = rm.roomTaskManager.rooms
         val rt = Runtime.getRuntime()
         val wb = WriteBehindManager.status()
-        val zombies = (tm + rm.rooms.values.filter { r -> r.userManager.entities.isNotEmpty() })
+        // mascotes ficam na sala descarregada (Room.stopLoop): só outra entidade sem loop é zumbi
+        val zombies = (tm + rm.rooms.values.filter { r -> r.userManager.entities.values.any { it !is RoomPet } })
             .distinct().filter { !it.running }
 
         return linkedMapOf(
@@ -356,7 +357,7 @@ internal object DebugToolset {
 
     private fun roomList(onlyProblems: Boolean, limit: Int): Map<String, Any?> {
         val rm = HabboServer.habboGame.roomManager
-        val candidates = (rm.roomTaskManager.rooms + rm.rooms.values.filter { it.userManager.entities.isNotEmpty() || it.running }).distinct()
+        val candidates = (rm.roomTaskManager.rooms + rm.rooms.values.filter { r -> r.running || r.userManager.entities.values.any { it !is RoomPet } }).distinct()
         val rows = candidates.map { roomSummary(it) }
             .filter { !onlyProblems || (it["anomalies"] as List<*>).isNotEmpty() }
             .sortedWith(compareByDescending<Map<String, Any?>> { (it["anomalies"] as List<*>).size }.thenByDescending { it["users"] as Int })

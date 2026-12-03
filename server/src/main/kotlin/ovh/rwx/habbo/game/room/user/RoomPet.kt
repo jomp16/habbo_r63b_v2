@@ -99,10 +99,23 @@ class RoomPet(
         riderStep = null
     }
 
+    /**
+     * O cavaleiro parou (chamado do stopWalking dele, no mesmo tick): o passo planejado não vai mais ser comitado, então
+     * o cavalo para no ladrilho e na rotação do cavaleiro agora, e não no próprio tick (que pode vir antes do dele e
+     * deixava o `mv` e a direção antiga por mais 500 ms).
+     */
+    fun syncWithRider(rider: RoomUser) {
+        riderStep = null
+        followRiderIdle(rider)
+    }
+
     /** Cavaleiro parado: tira o `mv` e corrige qualquer diferença de ladrilho ou rotação. */
     private fun followRiderIdle(rider: RoomUser) {
         if (riderStep != null) return
-        if (!rider.walking && statusMap.containsKey("mv")) removeStatus("mv")
+        if (!rider.walking && statusMap.containsKey("mv")) {
+            removeStatus("mv")
+            updateNeeded = true
+        }
         val target = rider.currentVector3.vector2
         if (currentVector3.vector2 != target && !rider.walking) {
             val old = currentVector3.vector2
