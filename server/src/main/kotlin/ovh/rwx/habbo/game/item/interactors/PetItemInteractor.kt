@@ -63,9 +63,13 @@ class PetItemInteractor : ItemInteractor() {
         }
     }
 
+    /** Enche o pote: o estado é o nível da água (0 = vazio, `interactionModesCount - 1` = cheio; ver PetAI.drink). */
     private fun refill(roomItem: RoomItem) {
-        if (roomItem.furnishing.interactionModesCount <= 1 || roomItem.extraData == "0") return
-        roomItem.extraData = "0"
+        val levels = roomItem.furnishing.interactionModesCount
+        if (levels <= 1) return
+        val full = (levels - 1).toString()
+        if (roomItem.extraData == full) return
+        roomItem.extraData = full
         roomItem.update(updateDb = true, updateClient = true)
     }
 }

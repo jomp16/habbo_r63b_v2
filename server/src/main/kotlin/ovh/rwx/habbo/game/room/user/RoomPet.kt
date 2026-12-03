@@ -135,11 +135,18 @@ class RoomPet(
     private val actions get() = PetAssets.of(petData.type)
 
     /**
+     * Cavalo selado não deita: o horse.swf não tem a sela deitada (a camada 4 só tem os quadros 0, 6, 100..300, 500..700,
+     * 1000 e 1100, nenhum 400) e a animação `lay` desenha a sela do quadro 0, em pé, flutuando sobre o cavalo deitado.
+     * Dormindo, com fome ou mandado deitar, ele fica em pé.
+     */
+    private val saddled: Boolean get() = petData.horseData?.hasSaddle == true
+
+    /**
      * Troca a postura (posturas são exclusivas); `null` = em pé. Postura que o asset do tipo não tem vira em pé (o client
      * não a desenharia).
      */
     fun setPosture(posture: String?) {
-        val target = posture?.takeIf { actions.has(it) && it != "std" && it != "mv" }
+        val target = posture?.takeIf { actions.has(it) && it != "std" && it != "mv" && !(saddled && it.startsWith("lay")) }
         statusMap.keys.filter { it != target && it in actions.postures && it != "mv" }.forEach { removeStatus(it) }
         if (target != null) addStatus(target, if (target == "sit" || target == "lay") heightOnTile() else "")
         updateNeeded = true

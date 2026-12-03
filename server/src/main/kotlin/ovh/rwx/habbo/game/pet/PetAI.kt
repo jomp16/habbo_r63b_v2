@@ -358,24 +358,25 @@ class PetAI(private val pet: RoomPet) {
         if (eaten >= portions) pet.consumeItem(item) else pet.setItemState(item, eaten.toString())
     }
 
-    /** Água: o pote com vários estados esvazia um nível por gole (o dono enche de novo); o de um estado não acaba. */
+    /**
+     * Água: o pote com vários estados esvazia um nível por gole (o dono enche de novo); o de um estado não acaba. O
+     * estado é o nível da água como o asset desenha: 0 = vazio (waterbowl_basic não tem a camada da água no quadro 0),
+     * `interactionModesCount - 1` = cheio (a lâmina cresce do quadro 1 ao 5).
+     */
     private fun drink(item: RoomItem) {
         data.thirst = (data.thirst - WATER_NUTRITION).coerceAtLeast(0)
         say(PetVocals.Category.DRINKING)
         data.energy = (data.energy + data.maxEnergy * 5 / 100).coerceAtMost(data.maxEnergy)
         changeHappiness(3)
 
-        val levels = item.furnishing.interactionModesCount
-        if (levels > 1) {
-            val level = ((item.extraData.toIntOrNull() ?: 0) + 1).coerceAtMost(levels - 1)
+        if (item.furnishing.interactionModesCount > 1) {
+            val level = ((item.extraData.toIntOrNull() ?: 0) - 1).coerceAtLeast(0)
             pet.setItemState(item, level.toString())
         }
     }
 
-    private fun isEmptyBowl(item: RoomItem): Boolean {
-        val levels = item.furnishing.interactionModesCount
-        return levels > 1 && (item.extraData.toIntOrNull() ?: 0) >= levels - 1
-    }
+    private fun isEmptyBowl(item: RoomItem): Boolean =
+        item.furnishing.interactionModesCount > 1 && (item.extraData.toIntOrNull() ?: 0) <= 0
 
     // endregion
 

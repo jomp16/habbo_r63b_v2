@@ -69,6 +69,8 @@ object PetCustomization {
                 horse.saddleEffect = product.effect
                 horse.saddleFurni = item.itemName
                 pet.rider?.let { it.effect = RoomUserEffect(product.effect, 0) }
+                // deitado com sela, a sela flutua (RoomPet.saddled): levanta
+                if (pet.statusMap.keys.any { it.startsWith("lay") }) pet.setPosture(null)
             }
         }
 
