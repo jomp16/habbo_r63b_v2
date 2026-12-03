@@ -19,12 +19,15 @@
 
 package ovh.rwx.habbo.game.pet
 
+import com.fasterxml.jackson.annotation.JsonIgnoreProperties
+
 /**
  * Cavalo (`users_pets.extra_data`). Crina e rabo (camadas 3 e 2 do `horse.swf`) usam a mesma peça e paleta, como os
  * produtos da Sulake (`15 2,3 …`); peça -1 = a padrão do asset. A sela é a camada 4: [saddlePart]/[saddlePalette]
  * e o efeito de avatar ao montar ([saddleEffect]) vêm do `customparams` do mobi de sela, guardado em [saddleFurni]
  * para devolvê-lo ao tirar a sela. Campos novos sempre com default (lê o JSON antigo).
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class HorseExtraData(
     var hairStyle: Int = -1,
     var hairColor: Int = 0,
@@ -50,6 +53,7 @@ data class HorseExtraData(
  * guardado como instantes (epoch em segundos), então crescimento e bem-estar seguem certos com a sala descarregada,
  * depois de um restart e de um handoff: [plantedAt] (o adubo o recua) e [lastTreatedAt] (tratar o renova).
  */
+@JsonIgnoreProperties(ignoreUnknown = true)
 data class MonsterPlantExtraData(
     /** Ainda pode cruzar (uma vez por planta; a poção de recruzamento devolve). */
     var breedable: Boolean = true,
@@ -69,4 +73,6 @@ data class MonsterPlantExtraData(
     var mpMouthColor: Int = 0,
     var plantedAt: Long = 0,
     var lastTreatedAt: Long = 0,
+    /** Base (epoch s) do crescimento acelerado pelo adubo (0 = sem adubo): avança 1 estágio a cada 4 s. */
+    var fertilizedAt: Long = 0,
 )

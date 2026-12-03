@@ -147,12 +147,26 @@ object MonsterPlantCare {
 
         val expected = MonsterPlants.posture(plant, now)
         val current = pet.statusMap.keys.firstOrNull { it == "rip" || it.startsWith("grw") }
-        if (expected != current) {
-            pet.setPosture(expected)
+        val postureChanged = expected != current
+
+        val expectedFertGesture = MonsterPlants.fertilizeGesture(plant, now)
+        val gestureChanged = expectedFertGesture != null && expectedFertGesture != pet.statusMap["gst"]?.second
+
+        if (postureChanged || gestureChanged) {
+            if (postureChanged) pet.setPosture(expected)
+            if (expectedFertGesture != null) pet.gesture(expectedFertGesture)
             pet.room.sendResponse(
                 Outgoing.ROOM_USERS_STATUSES, OutgoingR63A.ROOM_USERS_STATUSES, listOf(pet)
             )
-            if (!plant.isDead) {
+            // ao virar adulta pelo adubo, manda `hpy` depois do `//` para o client sair de `grw6` antes do gesto único
+            if (postureChanged && !plant.isDead && plant.fertilizedAt > 0 && expected == null) {
+                pet.gesture("hpy")
+                pet.room.sendResponse(
+                    Outgoing.ROOM_USERS_STATUSES, OutgoingR63A.ROOM_USERS_STATUSES, listOf(pet)
+                )
+            }
+            pet.updateNeeded = false
+            if (postureChanged && !plant.isDead) {
                 pet.room.sendHabboResponse(
                     Outgoing.PET_LEVEL_UPDATE, PetLevelData(pet.virtualID, pet.petData.id, pet.petData.level)
                 )
@@ -197,7 +211,8 @@ object MonsterPlantCare {
         if (!MonsterPlants.canTreat(plant, now)) return false
         MonsterPlants.treat(plant, now)
         pet.save()
-        pet.gesture("hpy", "sml")
+        // `hpy` desenha corpo/rosto adultos (frame 2400) sobre a muda; crescendo usa `sml` (só o coração na camada 5)
+        pet.gesture(if (MonsterPlants.isGrown(plant, now)) "hpy" else "sml")
         PetAchievements.onPlantTreated(user.habboSession)
         broadcastStatus(pet)
         refreshInfo(user, pet)
@@ -226,10 +241,20 @@ object MonsterPlantCare {
 
         if (pet.room.itemManager.removeItem(null, item)) ItemDao.deleteItems(listOf(item.id))
         pet.save()
-        if (product is PetProduct.PlantRevival) {
-            pet.gesture("rev")
-            PetAchievements.onPlantRevived(user.habboSession)
-            onCollectionChanged(pet.room, pet.petData.userId)
+        when (product) {
+            is PetProduct.PlantRevival -> {
+                pet.gesture("rev")
+                PetAchievements.onPlantRevived(user.habboSession)
+                onCollectionChanged(pet.room, pet.petData.userId)
+            }
+            is PetProduct.PlantFertilizer -> {
+                // 1ª seta (`spd`) já no estágio atual; as demais saem no `tick` a cada estágio (4 s)
+                pet.setPosture(MonsterPlants.posture(plant, now))
+                pet.gesture("spd")
+                pet.room.sendResponse(Outgoing.ROOM_USERS_STATUSES, OutgoingR63A.ROOM_USERS_STATUSES, listOf(pet))
+                pet.updateNeeded = false
+            }
+            else -> {}
         }
         tick(pet)
         broadcastStatus(pet)

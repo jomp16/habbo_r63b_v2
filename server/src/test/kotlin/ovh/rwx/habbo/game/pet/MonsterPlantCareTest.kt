@@ -209,8 +209,14 @@ class MonsterPlantCareTest : WiredHarness() {
         assertTrue(MonsterPlantCare.treat(bob, plant))
 
         assertEquals(now, plant.petData.monsterPlantData!!.lastTreatedAt)
+        assertEquals("sml", plant.statusMap["gst"]?.second)
         verify { PetAchievements.onPlantTreated(bob.habboSession) }
         assertFalse("já cheia", MonsterPlantCare.treat(bob, plant))
+
+        val grownPlant = plantIn(2, 1, 4, 3, plantedAt = now - MonsterPlants.GROW_SECONDS)
+        grownPlant.petData.monsterPlantData!!.lastTreatedAt = now - 3600
+        assertTrue(MonsterPlantCare.treat(bob, grownPlant))
+        assertEquals("hpy", grownPlant.statusMap["gst"]?.second)
     }
 
     @Test
@@ -326,13 +332,34 @@ class MonsterPlantCareTest : WiredHarness() {
         assertEquals(5, plant.petData.x)
         assertEquals(5, plant.petData.y)
 
-        // adubar depois de mover mantém a planta no tile novo
+        // adubar depois de mover mantém a planta no tile novo e alterna `spd` (2 s) + crescimento com coração `sml` (2 s)
         assertEquals(1, plant.petData.level)
         val fert = item(701, "mnstr_fert", 5, 6).also { it.userId = 1 }
         assertTrue(MonsterPlantCare.useProduct(alice, plant, fert, PetProduct.PlantFertilizer(MonsterPlants.TYPE)))
         assertEquals(5, plant.currentVector3.x)
         assertEquals(5, plant.currentVector3.y)
+        assertEquals(1, plant.petData.level)
+        assertEquals("spd", plant.statusMap["gst"]?.second)
+
+        for (stage in 2..6) {
+            now += MonsterPlants.FERTILIZE_HALF_STEP_SECONDS
+            MonsterPlantCare.tick(plant)
+            assertEquals(stage, plant.petData.level)
+            assertTrue("postura grw$stage", plant.statusMap.containsKey("grw$stage"))
+            assertEquals("sml", plant.statusMap["gst"]?.second)
+
+            now += MonsterPlants.FERTILIZE_HALF_STEP_SECONDS
+            MonsterPlantCare.tick(plant)
+            assertEquals(stage, plant.petData.level)
+            assertEquals("spd", plant.statusMap["gst"]?.second)
+        }
+
+        now += MonsterPlants.FERTILIZE_HALF_STEP_SECONDS
+        MonsterPlantCare.tick(plant)
         assertEquals(MonsterPlants.ADULT_LEVEL, plant.petData.level)
+        assertEquals("hpy", plant.statusMap["gst"]?.second)
+        assertEquals(5, plant.currentVector3.x)
+        assertEquals(5, plant.currentVector3.y)
     }
 
     @Test

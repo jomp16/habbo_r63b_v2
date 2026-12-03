@@ -41,6 +41,11 @@ object MonsterPlants {
     const val SEED_WELLBEING_SECONDS = 36L * 3600
     const val ADULT_WELLBEING_SECONDS = 72L * 3600
 
+    /** Adubo: 4 s por estágio (2 s seta `spd` + 2 s coração `sml` ao subir de estágio; adulta ao fim da 6ª seta). */
+    const val FERTILIZE_HALF_STEP_SECONDS = 2L
+    const val FERTILIZE_STEP_SECONDS = FERTILIZE_HALF_STEP_SECONDS * 2
+    const val FERTILIZE_SECONDS = (ADULT_LEVEL - 1) * FERTILIZE_STEP_SECONDS - FERTILIZE_HALF_STEP_SECONDS
+
     /** `mnstr_seed_rare`: "Planta-monstro de nível mínimo 5". */
     const val RARE_SEED_MIN_RARITY = 5
 
@@ -157,17 +162,38 @@ object MonsterPlants {
 
     // region Tempo
 
-    fun isGrown(plant: MonsterPlantExtraData, now: Long): Boolean = now - plant.plantedAt >= GROW_SECONDS
+    private fun grownAt(plant: MonsterPlantExtraData): Long {
+        val natural = plant.plantedAt + GROW_SECONDS
+        return if (plant.fertilizedAt > 0) minOf(natural, plant.fertilizedAt + FERTILIZE_SECONDS) else natural
+    }
+
+    fun isGrown(plant: MonsterPlantExtraData, now: Long): Boolean = now >= grownAt(plant)
+
+    /** Ainda subindo de estágio sob efeito do adubo (dispara o gesto `spd`). */
+    fun isFertilizing(plant: MonsterPlantExtraData, now: Long): Boolean =
+        !plant.isDead && plant.fertilizedAt > 0 && !isGrown(plant, now)
+
+    /** Gesto do ciclo de adubo (`spd` nos 2 s iniciais de cada fase, `sml` nos 2 s após crescer); null fora do adubo. */
+    fun fertilizeGesture(plant: MonsterPlantExtraData, now: Long): String? {
+        if (!isFertilizing(plant, now)) return null
+        val elapsed = (now - plant.fertilizedAt).coerceAtLeast(0)
+        return if (elapsed % FERTILIZE_STEP_SECONDS < FERTILIZE_HALF_STEP_SECONDS) "spd" else "sml"
+    }
 
     /** Estágio 1..[ADULT_LEVEL]: seis fases iguais de crescimento, adulta ao fim. */
     fun level(plant: MonsterPlantExtraData, now: Long): Int {
         if (isGrown(plant, now)) return ADULT_LEVEL
+        if (plant.fertilizedAt > 0) {
+            val elapsed = (now - plant.fertilizedAt).coerceAtLeast(0)
+            return (1 + (elapsed + FERTILIZE_HALF_STEP_SECONDS) / FERTILIZE_STEP_SECONDS).toInt()
+                .coerceIn(1, ADULT_LEVEL - 1)
+        }
         val elapsed = (now - plant.plantedAt).coerceAtLeast(0)
         return (1 + elapsed * (ADULT_LEVEL - 1) / GROW_SECONDS).toInt().coerceIn(1, ADULT_LEVEL - 1)
     }
 
     fun remainingGrowingSeconds(plant: MonsterPlantExtraData, now: Long): Int =
-        (GROW_SECONDS - (now - plant.plantedAt)).coerceIn(0, GROW_SECONDS).toInt()
+        (grownAt(plant) - now).coerceIn(0, GROW_SECONDS).toInt()
 
     /** O bem-estar máximo de agora: o da semente até crescer, o da adulta depois. */
     fun maxWellBeingSeconds(plant: MonsterPlantExtraData, now: Long): Int =
@@ -184,11 +210,11 @@ object MonsterPlants {
 
     /** Quando o bem-estar zera (epoch s) se ninguém tratar. */
     fun deathTime(plant: MonsterPlantExtraData): Long {
-        val grownAt = plant.plantedAt + GROW_SECONDS
+        val grown = grownAt(plant)
         val seedDeadline = plant.lastTreatedAt + SEED_WELLBEING_SECONDS
         // tratada ainda semente e o prazo acaba antes de crescer: morre no prazo da semente; se chega a crescer, vale
         // o prazo da adulta contado do último trato
-        if (plant.lastTreatedAt < grownAt && seedDeadline <= grownAt) return seedDeadline
+        if (plant.lastTreatedAt < grown && seedDeadline <= grown) return seedDeadline
         return plant.lastTreatedAt + ADULT_WELLBEING_SECONDS
     }
 
@@ -222,10 +248,11 @@ object MonsterPlants {
         plant.lastTreatedAt = now
     }
 
-    /** Adubo: pula o crescimento (só crescendo e viva). */
+    /** Adubo: acelera o crescimento a 1 estágio a cada [FERTILIZE_STEP_SECONDS] (só viva, crescendo e sem adubo ativo). */
     fun fertilize(plant: MonsterPlantExtraData, now: Long): Boolean {
-        if (plant.isDead || isGrown(plant, now)) return false
-        plant.plantedAt = now - GROW_SECONDS
+        if (plant.isDead || plant.fertilizedAt > 0 || isGrown(plant, now)) return false
+        val currentLevel = level(plant, now)
+        plant.fertilizedAt = now - (currentLevel - 1) * FERTILIZE_STEP_SECONDS
         plant.lastTreatedAt = maxOf(plant.lastTreatedAt, now)
         return true
     }

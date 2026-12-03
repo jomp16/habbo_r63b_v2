@@ -126,11 +126,28 @@ class MonsterPlantsTest {
     }
 
     @Test
-    fun `adubo pula o crescimento so da planta viva crescendo`() {
+    fun `adubo acelera o crescimento 1 estagio a cada 4 s so da planta viva crescendo`() {
         val p = plant()
-        assertTrue(MonsterPlants.fertilize(p, t0 + hour))
-        assertEquals(MonsterPlants.ADULT_LEVEL, MonsterPlants.level(p, t0 + hour))
-        assertFalse("já adulta", MonsterPlants.fertilize(p, t0 + 2 * hour))
+        val tFert = t0 + hour
+        assertTrue(MonsterPlants.fertilize(p, tFert))
+        assertFalse("não gasta outro adubo enquanto já acelera", MonsterPlants.fertilize(p, tFert + 1))
+
+        for (stage in 1..6) {
+            val tSpd = tFert + (stage - 1) * MonsterPlants.FERTILIZE_STEP_SECONDS
+            assertEquals(stage, MonsterPlants.level(p, tSpd))
+            assertEquals("spd", MonsterPlants.fertilizeGesture(p, tSpd))
+            if (stage < 6) {
+                val tHeart = tSpd + MonsterPlants.FERTILIZE_HALF_STEP_SECONDS
+                assertEquals(stage + 1, MonsterPlants.level(p, tHeart))
+                assertEquals("sml", MonsterPlants.fertilizeGesture(p, tHeart))
+            }
+        }
+        val tDone = tFert + MonsterPlants.FERTILIZE_SECONDS
+        assertEquals(MonsterPlants.ADULT_LEVEL, MonsterPlants.level(p, tDone))
+        assertFalse(MonsterPlants.isFertilizing(p, tDone))
+        assertNull(MonsterPlants.fertilizeGesture(p, tDone))
+        assertFalse("já adulta", MonsterPlants.fertilize(p, tDone + 1))
+
         val dead = plant().also { MonsterPlants.die(it) }
         assertFalse(MonsterPlants.fertilize(dead, t0))
     }
