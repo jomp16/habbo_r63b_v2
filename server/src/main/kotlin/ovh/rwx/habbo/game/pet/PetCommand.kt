@@ -87,6 +87,8 @@ enum class PetCommand(
 
     /** O asset do tipo tem o necessário para este comando. */
     fun availableFor(petType: Int): Boolean {
+        // a planta monstro não treina (o client nem mostra o "Treinar")
+        if (petType == MonsterPlants.TYPE) return false
         if (this == BREED) return PetBreeding.canBreed(petType)
         val actions = PetAssets.of(petType)
         return anyOf.isEmpty() || anyOf.any { actions.has(it) }

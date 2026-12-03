@@ -37,6 +37,14 @@ object PetDao {
     const val ORIGIN_CATALOG = "catalog"
     const val ORIGIN_BREEDING = "breeding"
 
+    /** Planta monstro plantada de uma semente (não conta no ACH_PetLover, que é só a Habbo Loja). */
+    const val ORIGIN_SEED = "seed"
+
+    /** Some de vez (planta monstro compostada). */
+    fun deletePet(petId: Int) = WriteBehindManager.queue(WriteKey.pet(petId)) {
+        db { update("DELETE FROM `users_pets` WHERE `id` = :id", mapOf("id" to petId)) }
+    }
+
     fun getPetBreeds(): Map<Int, List<PetBreed>> = db {
         query<PetBreed>("SELECT * FROM `pet_breeds` ORDER BY `pet_type`, `breed_id`, `palette_id`")
             .groupBy { it.petType }

@@ -119,6 +119,33 @@ object PetAchievements {
         if (roomOwnerId > 0) progressOwner(roomOwnerId, "ACH_RoomHorseJumpCount", 1)
     }
 
+    // region Planta monstro (níveis do habbonews 2023-08 = os do banco)
+
+    /** Quem trata a planta (qualquer pessoa): ACH_MonsterPlantTreater. */
+    fun onPlantTreated(treater: HabboSession) {
+        progressOwner(treater.userInformation.id, "ACH_MonsterPlantTreater", 1)
+    }
+
+    /** A planta morreu (o dono pode estar offline, ou a sala ter ficado descarregada): ACH_MonsterPlantGardenOfDeath. */
+    fun onPlantDied(ownerId: Int) = progressOwner(ownerId, "ACH_MonsterPlantGardenOfDeath", 1)
+
+    /** Revitalizador usado: ACH_MonsterPlantHealer de quem usou (o dono). */
+    fun onPlantRevived(user: HabboSession) = progressOwner(user.userInformation.id, "ACH_MonsterPlantHealer", 1)
+
+    /** Cada dono que participou de um cruzamento: ACH_MonsterPlantBreeder. */
+    fun onPlantBred(ownerId: Int) = progressOwner(ownerId, "ACH_MonsterPlantBreeder", 1)
+
+    /** Ficou sem semente no cruzamento: ACH_MonsterPlantUnluckyGardener. */
+    fun onPlantBreedFailed(ownerId: Int) = progressOwner(ownerId, "ACH_MonsterPlantUnluckyGardener", 1)
+
+    /** Formas e cores diferentes vivas no quarto (valor absoluto: só sobe). */
+    fun onPlantCollection(ownerId: Int, shapes: Int, colors: Int) {
+        progressOwner(ownerId, "ACH_MonsterPlantShapeCollector", shapes, accumulate = false)
+        progressOwner(ownerId, "ACH_MonsterPlantColorCollector", colors, accumulate = false)
+    }
+
+    // endregion
+
     /** Níveis treinados de todos os mascotes: o nível 1 vem de graça, então cada um conta `nível - 1`. */
     fun trainedLevels(experiences: List<Int>): Int = experiences.sumOf { PetLevel.getLevel(it) - 1 }
 

@@ -49,7 +49,16 @@ data class PetData(
 ) : IHabboResponseSerialize {
     val ownerName: String by lazy { UserInformationDao.getUserInformationById(userId)?.username ?: "" }
 
-    val level: Int get() = PetLevel.getLevel(experience)
+    /** Nível de treino (XP); a planta monstro não treina: o nível dela é o estágio de crescimento (1..7). */
+    val level: Int
+        get() = monsterPlantData?.let { MonsterPlants.level(it, System.currentTimeMillis() / 1000) }
+            ?: PetLevel.getLevel(experience)
+
+    /** Nível máximo no PetInfo: 7 para a planta (o client só deixa cruzar com `level == levelMax`). */
+    val maxLevel: Int get() = if (isMonsterPlant) MonsterPlants.ADULT_LEVEL else PetLevel.MAX_LEVEL
+
+    /** Raridade (0..11) da planta; os outros tipos mandam 1, como antes. */
+    val rarityLevel: Int get() = monsterPlantData?.rarity ?: 1
 
     val experienceGoal: Int get() = PetLevel.getExperienceGoal(level)
 
@@ -65,7 +74,7 @@ data class PetData(
 
     val isHorse: Boolean get() = type == PetAssets.HORSE
 
-    val isMonsterPlant: Boolean get() = type == 16
+    val isMonsterPlant: Boolean get() = type == MonsterPlants.TYPE
 
     /** Alguém está montado (só em memória; o cavaleiro fica no [ovh.rwx.habbo.game.room.user.RoomPet]). */
     @Volatile
@@ -80,8 +89,9 @@ data class PetData(
         if (!isMonsterPlant) null else mapper.readValue(extraDataJson.ifBlank { "{}" })
     }
 
-    /** Partes customizadas da figura (camada, peça, paleta): crina, rabo e sela do cavalo. */
-    val customParts: List<Triple<Int, Int, Int>> get() = horseData?.customParts().orEmpty()
+    /** Partes customizadas da figura (camada, peça, paleta): crina, rabo e sela do cavalo; forma, cor e rosto da planta. */
+    val customParts: List<Triple<Int, Int, Int>>
+        get() = horseData?.customParts() ?: monsterPlantData?.let { MonsterPlants.customParts(it) }.orEmpty()
 
     /** Figura em string (UsersMessageEvent): "tipo paleta cor [N camada peça paleta ...]". */
     val figureString: String
@@ -109,7 +119,7 @@ data class PetData(
             }
 
             if (isAir && isVersionAtLeast(2026, 5, 18)) {
-                writeInt(0) // todo: rarityLevel
+                writeInt(monsterPlantData?.rarity ?: 0) // rarityLevel
             }
         }
     }
@@ -150,6 +160,9 @@ data class PetData(
 
     companion object {
         private val mapper = jacksonObjectMapper()
+
+        /** JSON do `extra_data` (para montar o [extraDataJson] de um mascote novo antes do primeiro acesso aos dados). */
+        fun encodeExtraData(data: Any): String = mapper.writeValueAsString(data)
     }
 }
 

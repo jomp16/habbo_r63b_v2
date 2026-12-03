@@ -30,6 +30,8 @@ import ovh.rwx.habbo.database.pet.PetDao
 import ovh.rwx.habbo.game.item.InteractionType
 import ovh.rwx.habbo.game.item.room.RoomItem
 import ovh.rwx.habbo.game.pet.HorseJumping
+import ovh.rwx.habbo.game.pet.MonsterPlantCare
+import ovh.rwx.habbo.game.pet.MonsterPlants
 import ovh.rwx.habbo.game.pet.PetAI
 import ovh.rwx.habbo.game.pet.PetAchievements
 import ovh.rwx.habbo.game.pet.PetAssets
@@ -59,6 +61,11 @@ class RoomPet(
     override fun onEffectChanged(effectId: Int) {}
 
     override fun processEntityTimers() {
+        // a planta não anda nem obedece: só cresce, perde bem-estar e morre (MonsterPlantCare)
+        if (petData.isMonsterPlant) {
+            MonsterPlantCare.tick(this)
+            return
+        }
         val currentRider = rider
         if (currentRider != null) {
             followRiderIdle(currentRider)
@@ -275,6 +282,8 @@ class RoomPet(
      */
     override fun serializeHabboResponse(habboResponse: HabboResponse, vararg params: Any) {
         val horse = petData.horseData
+        val plant = petData.monsterPlantData
+        val now = System.currentTimeMillis() / 1000
 
         habboResponse.apply {
             writeInt(petData.id)
@@ -294,20 +303,21 @@ class RoomPet(
 
                 if (isVersionAtLeast(2012, 4, 24)) {
                     writeUTF(petData.ownerName)
-                    writeInt(1) // rarityLevel
+                    writeInt(petData.rarityLevel)
                 }
 
                 writeBoolean(horse?.hasSaddle ?: false)
 
+                // canBreed/hasBreedingPermission: a lista do "Reproduzir" (planta monstro) filtra a sala por eles
                 if (isVersionAtLeast(2012, 3, 23)) writeBoolean(petData.ridden) // isRiding
-                if (isVersionAtLeast(2012, 3, 29)) writeBoolean(false) // canBreed
+                if (isVersionAtLeast(2012, 3, 29)) writeBoolean(plant?.let { MonsterPlants.canBreed(it, now) } ?: false)
                 if (isVersionAtLeast(2012, 4, 11)) writeBoolean(false) // canHarvest
-                if (isVersionAtLeast(2012, 4, 24)) writeBoolean(false) // canRevive
+                if (isVersionAtLeast(2012, 4, 24)) writeBoolean(plant?.isDead ?: false) // canRevive
 
                 if (isVersionAtLeast(2012, 4, 30)) {
-                    writeBoolean(false) // hasBreedingPermission
+                    writeBoolean(plant?.allowBreed ?: false) // hasBreedingPermission
                     writeInt(petData.level) // petLevel
-                    writeUTF("") // petPosture
+                    writeUTF(plant?.let { MonsterPlants.posture(it, now) } ?: "") // petPosture
                 }
             }
         }

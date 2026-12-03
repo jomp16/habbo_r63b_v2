@@ -36,13 +36,23 @@ sealed interface PetProduct {
     data class Saddle(override val petType: Int, val layer: Int, val part: Int, val palette: Int, val effect: Int) :
         PetProduct
 
+    /** Planta monstro (`customparams` = 16): revitalizador, poção de recruzamento e adubo. */
+    data class PlantRevival(override val petType: Int) : PetProduct
+    data class PlantRebreed(override val petType: Int) : PetProduct
+    data class PlantFertilizer(override val petType: Int) : PetProduct
+
     companion object {
         const val SHAMPOO = 13
         const val CUSTOM_PART = 14
         const val CUSTOM_PART_SHAMPOO = 15
         const val SADDLE = 16
 
-        fun isPetProduct(specialType: Int) = specialType in SHAMPOO..SADDLE
+        /** `specialtype` 19 é a semente (vira planta pelo uso, não é produto); 20-22 os produtos da planta. */
+        const val PLANT_REVIVAL = 20
+        const val PLANT_REBREED = 21
+        const val PLANT_FERTILIZE = 22
+
+        fun isPetProduct(specialType: Int) = specialType in SHAMPOO..SADDLE || specialType in PLANT_REVIVAL..PLANT_FERTILIZE
 
         fun parse(specialType: Int, customParams: String): PetProduct? {
             val args = customParams.trim().split(Regex("\\s+"))
@@ -58,6 +68,9 @@ sealed interface PetProduct {
                     if (values.size < 3) null
                     else Saddle(petType, values[0], values[1], values[2], values.getOrElse(3) { RIDING_EFFECT })
                 }
+                PLANT_REVIVAL -> PlantRevival(petType)
+                PLANT_REBREED -> PlantRebreed(petType)
+                PLANT_FERTILIZE -> PlantFertilizer(petType)
 
                 else -> null
             }

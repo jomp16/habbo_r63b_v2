@@ -44,11 +44,20 @@ data class HorseExtraData(
     }
 }
 
+/**
+ * Planta monstro (`users_pets.extra_data`, regras em [MonsterPlants]). [mpType] = forma (peça 1..12 da camada body do
+ * `monsterplant.swf`), [mpColor] = cor (paleta 0..10); olhos, nariz e boca são peça + paleta aleatórias. O tempo é
+ * guardado como instantes (epoch em segundos), então crescimento e bem-estar seguem certos com a sala descarregada,
+ * depois de um restart e de um handoff: [plantedAt] (o adubo o recua) e [lastTreatedAt] (tratar o renova).
+ */
 data class MonsterPlantExtraData(
-    var breedable: Boolean = false,
+    /** Ainda pode cruzar (uma vez por planta; a poção de recruzamento devolve). */
+    var breedable: Boolean = true,
+    /** "Pode reproduzir": outros donos podem convidar esta planta. */
     var allowBreed: Boolean = false,
     var isDead: Boolean = false,
-    var deathTimestamp: Int = 0,
+    /** Quando morreu (epoch s); 0 viva. */
+    var deathTimestamp: Long = 0,
     var rarity: Int = 0,
     var mpType: Int = 0,
     var mpColor: Int = 0,
@@ -57,5 +66,7 @@ data class MonsterPlantExtraData(
     var mpEyes: Int = 0,
     var mpEyesColor: Int = 0,
     var mpMouth: Int = 0,
-    var mpMouthColor: Int = 0
+    var mpMouthColor: Int = 0,
+    var plantedAt: Long = 0,
+    var lastTreatedAt: Long = 0,
 )

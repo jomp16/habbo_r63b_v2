@@ -53,6 +53,7 @@ object PetCustomization {
 
         val product = productOf(item) ?: return false
         if (product.petType != data.type) return false
+        if (data.isMonsterPlant) return MonsterPlantCare.useProduct(user, pet, item, product)
         val horse = data.horseData ?: return false
 
         when (product) {
@@ -72,6 +73,7 @@ object PetCustomization {
                 // deitado com sela, a sela flutua (RoomPet.saddled): levanta
                 if (pet.statusMap.keys.any { it.startsWith("lay") }) pet.setPosture(null)
             }
+            is PetProduct.PlantRevival, is PetProduct.PlantRebreed, is PetProduct.PlantFertilizer -> return false
         }
 
         if (pet.room.itemManager.removeItem(null, item)) ItemDao.deleteItems(listOf(item.id))

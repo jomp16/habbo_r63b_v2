@@ -26,6 +26,7 @@ import ovh.rwx.habbo.communication.isVersionAtLeast
 import ovh.rwx.habbo.communication.isVersionBefore
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
+import ovh.rwx.habbo.game.pet.MonsterPlants
 import ovh.rwx.habbo.game.pet.PetData
 import ovh.rwx.habbo.game.pet.PetLevel
 
@@ -48,17 +49,21 @@ class PetInfoResponse {
     fun response(habboResponse: HabboResponse, petData: PetData, viewingUserId: Int) {
         val horse = petData.horseData
         val plant = petData.monsterPlantData
+        val now = System.currentTimeMillis() / 1000
+        // planta: a "energia" é o bem-estar (o client só mostra "Tratar" com energy/energyMax < 0.98 e energy > 0)
+        val wellBeing = plant?.let { MonsterPlants.remainingWellBeingSeconds(it, now) } ?: 0
+        val maxWellBeing = plant?.let { MonsterPlants.maxWellBeingSeconds(it, now) } ?: 0
 
         habboResponse.apply {
             writeInt(petData.id)
             writeUTF(petData.name)
             writeInt(petData.level)
-            writeInt(PetLevel.MAX_LEVEL)
-            writeInt(petData.experience)
-            writeInt(petData.experienceGoal)
-            writeInt(petData.energy)
-            writeInt(petData.maxEnergy)
-            writeInt(petData.happiness)
+            writeInt(petData.maxLevel)
+            writeInt(if (plant != null) 0 else petData.experience)
+            writeInt(if (plant != null) 1 else petData.experienceGoal)
+            writeInt(if (plant != null) wellBeing else petData.energy)
+            writeInt(if (plant != null) maxWellBeing else petData.maxEnergy)
+            writeInt(if (plant != null) PetLevel.MAX_HAPPINESS else petData.happiness)
             writeInt(PetLevel.MAX_HAPPINESS)
 
             if (isVersionBefore(2011, 8, 17)) writeUTF(petData.look)
@@ -74,7 +79,7 @@ class PetInfoResponse {
                 writeUTF(petData.ownerName)
             }
 
-            if (isVersionAtLeast(2011, 9, 14)) writeInt(1) // rarityLevel
+            if (isVersionAtLeast(2011, 9, 14)) writeInt(petData.rarityLevel)
             if (isVersionAtLeast(2011, 10, 3)) {
                 writeBoolean(horse?.hasSaddle ?: false)
                 writeBoolean(petData.ridden) // isRiding
@@ -85,15 +90,17 @@ class PetInfoResponse {
                 thresholds.forEach { writeInt(it) }
             }
             if (isVersionAtLeast(2012, 2, 22)) writeInt(if (horse?.anyoneCanRide == true) 1 else 0)
-            if (isVersionAtLeast(2012, 3, 23)) writeBoolean(plant?.breedable ?: false) // canBreed
+            if (isVersionAtLeast(2012, 3, 23)) writeBoolean(plant?.let { MonsterPlants.canBreed(it, now) } ?: false)
             if (isVersionAtLeast(2012, 3, 29)) writeBoolean(false) // canHarvest
             if (isVersionAtLeast(2012, 4, 11)) {
                 writeBoolean(plant?.isDead ?: false) // canRevive
                 writeInt(plant?.rarity ?: 0) // rarityLevel (planta monstro)
-                writeInt(0) // maxWellBeingSeconds
-                writeInt(0) // remainingWellBeingSeconds
+                writeInt(maxWellBeing)
+                writeInt(wellBeing)
             }
-            if (isVersionAtLeast(2012, 4, 12)) writeInt(0) // remainingGrowingSeconds
+            if (isVersionAtLeast(2012, 4, 12)) {
+                writeInt(plant?.let { MonsterPlants.remainingGrowingSeconds(it, now) } ?: 0)
+            }
             if (isVersionAtLeast(2012, 4, 18)) writeBoolean(plant?.allowBreed ?: false) // hasBreedingPermission
         }
     }

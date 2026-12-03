@@ -55,6 +55,7 @@ enum class InteractionType(val type: String) {
     JUKEBOX("jukebox"),
     LOVE_SHUFFLER("loveshuffler"),
     MANNEQUIN("mannequin"),
+    MONSTERPLANT_SEED("monsterplant_seed"),
     NOT_FOUND("404"),
     ONE_WAY_GATE("onewaygate"),
     PET("pet"),

@@ -278,4 +278,6 @@ data class PetAiSnapshot(
     val targetActivity: String = "IDLE",
     /** Cavalo montado: virtualId do cavaleiro, religado na etapa 2 (os usuários voltam depois dos mascotes). */
     val riderVirtualId: Int = 0,
+    /** Planta monstro: convite de cruzamento pendente (id da planta convidada; 0 nenhum). */
+    val plantBreedTarget: Int = 0,
 )

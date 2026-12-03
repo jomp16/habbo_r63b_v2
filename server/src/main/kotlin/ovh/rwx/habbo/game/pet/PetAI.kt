@@ -72,6 +72,12 @@ class PetAI(private val pet: RoomPet) {
      */
     private var walkGrace = 0
 
+    /**
+     * Planta monstro: id da planta de outro dono que esta convidou para cruzar ([MonsterPlantCare.requestBreed]), até
+     * ele aceitar ou recusar; 0 sem convite. Vai no handoff.
+     */
+    var plantBreedTarget = 0
+
     private val data get() = pet.petData
     private val room get() = pet.room
 
@@ -807,6 +813,7 @@ class PetAI(private val pet: RoomPet) {
         targetItemId = targetItemId,
         targetActivity = targetActivity.name,
         riderVirtualId = pet.rider?.virtualID ?: 0,
+        plantBreedTarget = plantBreedTarget,
     )
 
     /** Payload da JVM antiga com estados que não existem mais: volta parado e livre. */
@@ -821,6 +828,7 @@ class PetAI(private val pet: RoomPet) {
         targetItemId = snapshot.targetItemId
         targetActivity = Activity.entries.firstOrNull { it.name == snapshot.targetActivity } ?: Activity.IDLE
         silent = snapshot.silent
+        plantBreedTarget = snapshot.plantBreedTarget
         // a caminhada em curso é retomada pelo resumeHandoffWalk; ao terminar, o tick trata a chegada
     }
 

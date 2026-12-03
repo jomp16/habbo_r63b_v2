@@ -26,7 +26,9 @@ import ovh.rwx.habbo.communication.incoming.Incoming
 import ovh.rwx.habbo.communication.incoming.IncomingR63A
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
+import ovh.rwx.habbo.game.pet.MonsterPlantCare
 import ovh.rwx.habbo.game.pet.PetAchievements
+import ovh.rwx.habbo.game.room.tasks.PetRoomTask
 import ovh.rwx.habbo.game.user.HabboSession
 
 @Suppress("unused", "UNUSED_PARAMETER")
@@ -35,9 +37,14 @@ class PetRespectHandler {
     @HandlerR63A(IncomingR63A.PET_RESPECT)
     fun handle(habboSession: HabboSession, habboRequest: HabboRequest) {
         val room = habboSession.currentRoom ?: return
-        if (habboSession.userStats.dailyPetRespectPoints <= 0) return
-
         val petId = habboRequest.readInt()
+
+        // "Tratar" a planta monstro usa este pacote e não gasta respeito (o client nem desconta o petRespectLeft)
+        if (room.userManager.getPet(petId)?.petData?.isMonsterPlant == true) {
+            PetRoomTask.queue(habboSession, petId) { user, pet -> MonsterPlantCare.treat(user, pet) }
+            return
+        }
+        if (habboSession.userStats.dailyPetRespectPoints <= 0) return
 
         val roomPet = room.userManager.getPet(petId) ?: return
 
