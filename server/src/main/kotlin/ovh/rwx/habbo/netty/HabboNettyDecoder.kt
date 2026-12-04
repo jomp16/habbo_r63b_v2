@@ -26,6 +26,7 @@ import io.netty.handler.codec.ByteToMessageDecoder
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import ovh.rwx.habbo.HabboServer
+import ovh.rwx.habbo.communication.HabboPlatform
 import ovh.rwx.habbo.communication.HabboRequest
 import ovh.rwx.habbo.communication.HabboVersion
 import ovh.rwx.habbo.communication.ProtocolEra
@@ -62,6 +63,16 @@ class HabboNettyDecoder : ByteToMessageDecoder() {
     private fun updateHabboVersion(habboSession: HabboSession) {
         habboSession.habboVersion = if (habboSession.isPreShuffle) {
             habboSession.protocolEra.anchorVersion
+        } else if (HabboVersion.isClassicJs(habboSession.release)) {
+            // sem data no 4000, mas o handshake (INIT_CRYPTO já ramifica por data) vem antes das misc client variables:
+            // vale a data do AIR mais novo carregado (o classic-js é o AS3 do AIR compilado para JS) até o
+            // MiscClientVariablesHandler ler o flash.client.url; release e plataforma ficam marcadas para ele.
+            val newestAir = HabboServer.habboHandler.releases
+                .filter { it.startsWith("WIN63-") || it.startsWith("MAC63-") }
+                .mapNotNull { runCatching { HabboVersion.parse(it) }.getOrNull() }
+                .maxOrNull()
+            (newestAir ?: habboSession.protocolEra.anchorVersion)
+                .copy(platform = HabboPlatform.AIR, releaseString = habboSession.release)
         } else {
             runCatching { HabboVersion.parse(habboSession.release) }.getOrDefault(habboSession.protocolEra.anchorVersion)
         }

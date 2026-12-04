@@ -20,6 +20,7 @@
 package ovh.rwx.habbo.communication.incoming.misc
 
 import ovh.rwx.habbo.communication.HabboRequest
+import ovh.rwx.habbo.communication.HabboPlatform
 import ovh.rwx.habbo.communication.HabboVersion
 import ovh.rwx.habbo.communication.Handler
 import ovh.rwx.habbo.communication.HandlerR63A
@@ -40,7 +41,15 @@ class MiscClientVariablesHandler {
         // (misc client variables) aponta pro flash.client.url — que pode ser um flash-assets
         // genérico, sem relação com a build do Habbo.swf. Só preenche se o release check não rodou.
         if (gordonUrl != "app:/" && !habboSession.releaseCheckReceived) {
-            habboSession.habboVersion = HabboVersion.parse(gordonUrl)
+            val current = habboSession.habboVersion
+            if (HabboVersion.isClassicJs(current.releaseString)) {
+                // classic-js (marcado pelo decoder no 4000): a data vem daqui; o protocolo é o do AIR
+                HabboVersion.runCatching { parse(gordonUrl) }.getOrNull()?.let {
+                    habboSession.habboVersion = it.copy(platform = HabboPlatform.AIR, releaseString = current.releaseString)
+                }
+            } else {
+                habboSession.habboVersion = HabboVersion.parse(gordonUrl)
+            }
         }
     }
 }

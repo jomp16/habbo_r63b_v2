@@ -265,7 +265,9 @@ object HabboServer : AutoCloseable {
                         addLast(IdleStateHandler(60, 0, 0))
                         addLast(HttpServerCodec())
                         addLast(HttpObjectAggregator(65536))
-                        addLast(WebSocketServerProtocolHandler("/"))
+                        // "habbo-classic": o cliente web classic-js da Sulake fecha com 1002 se o servidor não negociar;
+                        // quem não pede subprotocolo segue igual
+                        addLast(WebSocketServerProtocolHandler("/", "habbo-classic"))
                         addLast(habboNettyWebSocketHandler)
 
                         addLast(stringEncoder)

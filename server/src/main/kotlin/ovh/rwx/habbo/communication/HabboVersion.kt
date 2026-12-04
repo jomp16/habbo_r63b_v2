@@ -60,6 +60,12 @@ data class HabboVersion(
         // Formato exato do timestamp da Sulake: AnoMesDiaHoraMinuto
         private val FORMATTER = DateTimeFormatter.ofPattern("yyyyMMddHHmm")
 
+        // Cliente web "classic-js" da Sulake (AS3 do AIR compilado para JS): o 4000 traz só "<n>_classic-js-<hash>",
+        // sem data de build; a data vem do flash.client.url nas misc client variables.
+        private val CLASSIC_JS_REGEX = Regex("^\\d+_classic-js-[0-9a-f]+$")
+
+        fun isClassicJs(releaseString: String): Boolean = CLASSIC_JS_REGEX.matches(releaseString)
+
         fun parse(releaseString: String): HabboVersion {
             // 1. Identifica a plataforma do cliente (WIN63 e MAC63 representam o cliente Habbo AIR desktop)
             val platform = when {

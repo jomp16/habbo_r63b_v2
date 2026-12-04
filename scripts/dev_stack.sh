@@ -27,6 +27,10 @@ UPSTREAM_SWF="${DEV_UPSTREAM_SWF:-https://swf.habbo.rwx.ovh}"
 PROXY_BIN="$STATE_DIR/dev_swf_proxy"
 CMS_BIN="$STATE_DIR/habbo-cms"
 CMS_CONFIG="$STATE_DIR/cms.config.local.json"
+# Árvore local no layout da raiz do upstream (ex.: o classic-js patcheado do `habbo-fetch classic -o`): o proxy a
+# serve antes do upstream. Releases PIXI só do dev (somadas às de produção) em EXTRA_PIXI (lista JSON).
+LOCAL_ROOT="${DEV_LOCAL_ROOT:-$STATE_DIR/www}"
+EXTRA_PIXI="${DEV_EXTRA_PIXI:-$STATE_DIR/extra_pixi_releases.json}"
 
 mkdir -p "$STATE_DIR"
 
@@ -119,10 +123,10 @@ do_setup() {
   # testar exatamente o que prod oferece; as URLs de swf.habbo.rwx.ovh passam pelo proxy local.
   local prod_cfg="$CMS_DIR/deploy/config.prod.json"
 
-  python3 - "$src_cfg" "$CMS_CONFIG" "$EMU_PORT" "$EMU_WS_PORT" "$EMU_WEB_PORT" "$EMU_JWT" "$PROXY_ADDR" "$CMS_DIR/frontend/dist" "$prod_cfg" <<'PY'
+  python3 - "$src_cfg" "$CMS_CONFIG" "$EMU_PORT" "$EMU_WS_PORT" "$EMU_WEB_PORT" "$EMU_JWT" "$PROXY_ADDR" "$CMS_DIR/frontend/dist" "$prod_cfg" "$EXTRA_PIXI" <<'PY'
 import json, os, sys
 
-src_path, dst_path, tcp_port, ws_port, web_port, emu_jwt, proxy_addr, frontend_dist, prod_path = sys.argv[1:]
+src_path, dst_path, tcp_port, ws_port, web_port, emu_jwt, proxy_addr, frontend_dist, prod_path, extra_pixi = sys.argv[1:]
 with open(src_path, "r", encoding="utf-8") as f:
     cfg = json.load(f)
 
@@ -132,6 +136,13 @@ if os.path.isfile(prod_path):
     for key in ("flash_releases", "pixi_releases", "pixi_base"):
         if key in prod:
             cfg[key] = prod[key]
+
+# releases PIXI só do dev (ex.: o classic-js servido pelo -local-root do proxy), na frente das de produção
+if os.path.isfile(extra_pixi):
+    with open(extra_pixi, "r", encoding="utf-8") as f:
+        extra = json.load(f)
+    names = {r.get("name") for r in extra}
+    cfg["pixi_releases"] = extra + [r for r in cfg.get("pixi_releases", []) if r.get("name") not in names]
 
 local_proxy = f"http://{proxy_addr}"
 
@@ -187,7 +198,8 @@ do_start() {
 
   start_bg "dev_swf_proxy" "$STATE_DIR/proxy.pid" "$STATE_DIR/proxy.log" "$REPO_DIR" \
     "$PROXY_BIN" -listen "$PROXY_ADDR" -emulator "http://127.0.0.1:${EMU_WEB_PORT}" -ws "127.0.0.1:${EMU_WS_PORT}" -upstream "$UPSTREAM_SWF" \
-    ${DEV_PIXI_DIR:+-pixi-dir "$DEV_PIXI_DIR"}
+    ${DEV_PIXI_DIR:+-pixi-dir "$DEV_PIXI_DIR"} \
+    $([[ -d "$LOCAL_ROOT" ]] && printf -- '-local-root %q' "$LOCAL_ROOT")
 
   start_bg "habbo-cms" "$STATE_DIR/cms.pid" "$STATE_DIR/cms.log" "$CMS_DIR/backend" \
     "$CMS_BIN" -config "$CMS_CONFIG"

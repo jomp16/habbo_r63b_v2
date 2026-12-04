@@ -42,6 +42,9 @@ class HandshakeReleaseCheckHandler {
             habboSession.channel.disconnect()
         }
 
+        // classic-js: o 4000 não traz data; a versão vem das misc client variables (flash.client.url)
+        if (HabboVersion.isClassicJs(habboSession.release)) return
+
         habboSession.habboVersion = HabboVersion.parse(habboSession.release)
         habboSession.releaseCheckReceived = true
     }

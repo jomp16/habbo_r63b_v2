@@ -39,6 +39,7 @@ func main() {
 	upstreamRaw := flag.String("upstream", "https://swf.habbo.rwx.ovh", "upstream SWF/gamedata URL")
 	wsAddr := flag.String("ws", "127.0.0.1:35001", "local emulator ws_port host:port (target of /game)")
 	pixiDir := flag.String("pixi-dir", "", "local folder of built PIXI clients (the gordon/pixi tree): /gordon/pixi/* is served from it when the file exists, else from upstream")
+	localRoot := flag.String("local-root", "", "local folder laid out like the upstream root (e.g. the classic-js client from `habbo-fetch classic -o`: habbo-clients/classic-js/... + gordon/pixi/classic-<version>/): any path that exists there is served from it, else from upstream")
 	cmsRaw := flag.String("cms", "http://127.0.0.1:8080", "local CMS URL: where the client's crash and error reports go (never upstream, which is production)")
 	flag.Parse()
 
@@ -124,8 +125,10 @@ func main() {
 			return
 		}
 
-		// 3. Rewrite external_variables / external_override_variables to keep banner & api calls local
-		if strings.HasPrefix(p, "/gamedata/external_variables") || strings.HasPrefix(p, "/gamedata/override/external_override_variables") {
+		// 3. Rewrite external_variables / external_override_variables to keep banner & api calls local, and the gamedata
+		// hash lists (the classic-js client reads ${origin}/gamedata/hashes2, whose URLs are absolute to the upstream)
+		isHashes := p == "/gamedata/hashes" || p == "/gamedata/hashes2"
+		if isHashes || strings.HasPrefix(p, "/gamedata/external_variables") || strings.HasPrefix(p, "/gamedata/override/external_override_variables") {
 			target := *upURL
 			target.Path = r.URL.Path
 			target.RawQuery = r.URL.RawQuery
@@ -156,11 +159,26 @@ func main() {
 				body = append(body, []byte(extra)...)
 			}
 
-			w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			ct := "text/plain; charset=utf-8"
+			if isHashes && resp.Header.Get("Content-Type") != "" {
+				ct = resp.Header.Get("Content-Type")
+			}
+			w.Header().Set("Content-Type", ct)
 			w.Header().Set("Access-Control-Allow-Origin", "*")
 			w.WriteHeader(resp.StatusCode)
 			_, _ = w.Write(body)
 			return
+		}
+
+		// 3a. Local tree laid out like the upstream root (classic-js client patched for this server)
+		if *localRoot != "" {
+			full := filepath.Join(*localRoot, filepath.FromSlash(path.Clean("/"+p)))
+			if st, err := os.Stat(full); err == nil && (!st.IsDir() || fileExists(filepath.Join(full, "index.html"))) {
+				w.Header().Set("Access-Control-Allow-Origin", "*")
+				w.Header().Set("Cache-Control", "no-store")
+				http.ServeFile(w, r, full)
+				return
+			}
 		}
 
 		// 3b. A client just rebuilt (add-release.sh writes to the local gordon/pixi tree): try it here before publishing it
