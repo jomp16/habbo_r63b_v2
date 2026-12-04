@@ -23,6 +23,7 @@ import ovh.rwx.habbo.communication.HabboResponse
 import ovh.rwx.habbo.communication.Response
 import ovh.rwx.habbo.communication.ResponseR63A
 import ovh.rwx.habbo.communication.isVersionAtLeast
+import ovh.rwx.habbo.communication.negotiatesFeatures
 import ovh.rwx.habbo.communication.outgoing.Outgoing
 import ovh.rwx.habbo.communication.outgoing.OutgoingR63A
 import ovh.rwx.habbo.game.room.user.RoomEntity
@@ -62,6 +63,9 @@ class RoomUserStatusesResponse {
                 stringBuilder.append('/')
 
                 writeUTF(stringBuilder.toString())
+                // classic-js (features no hello): lê um Int reservado depois do status e descarta; sem ele as
+                // entradas seguintes desalinham (posição e direção erradas)
+                if (negotiatesFeatures) writeInt(0)
             }
         }
     }

@@ -106,6 +106,12 @@ class HabboSession(val channel: Channel) : AutoCloseable {
     val releaseInitialized get() = this::release.isInitialized
     var habboVersion: HabboVersion = HabboVersion(LocalDateTime.now(), 63)
     var releaseCheckReceived: Boolean = false
+    /**
+     * O que o cliente declara no ClientHello (4000): tipo, plataforma, categoria de dispositivo e, no classic-js
+     * (web/Electron), as features (ex. "avatar_collectibles"). Vazio até o 4000 e em eras que não o mandam.
+     */
+    var clientHello: ovh.rwx.habbo.communication.ClientHello = ovh.rwx.habbo.communication.ClientHello()
+    fun hasClientFeature(feature: ovh.rwx.habbo.communication.ClientFeature): Boolean = clientHello.hasFeature(feature)
     /** Era do protocolo, detectada empiricamente no decoder pelo framing; ver [ProtocolEra]. */
     var protocolEra: ProtocolEra = ProtocolEra.SHUFFLED
     val isPreShuffle: Boolean get() = protocolEra.isPreShuffle
@@ -454,7 +460,17 @@ class HabboSession(val channel: Channel) : AutoCloseable {
             LocalDateTime.parse(snapshot.habboVersionIso),
             snapshot.habboVersionBuild,
             ovh.rwx.habbo.communication.HabboPlatform.valueOf(snapshot.habboVersionPlatform),
-            snapshot.habboVersionReleaseString
+            snapshot.habboVersionReleaseString,
+            snapshot.clientFeatures.toSet(),
+        )
+        clientHello = ovh.rwx.habbo.communication.ClientHello(
+            release = snapshot.release,
+            clientType = snapshot.clientType,
+            platform = runCatching { ovh.rwx.habbo.communication.ClientPlatform.valueOf(snapshot.clientPlatform) }
+                .getOrDefault(ovh.rwx.habbo.communication.ClientPlatform.UNKNOWN),
+            deviceCategory = runCatching { ovh.rwx.habbo.communication.ClientDeviceCategory.valueOf(snapshot.clientDeviceCategory) }
+                .getOrDefault(ovh.rwx.habbo.communication.ClientDeviceCategory.UNKNOWN),
+            features = LinkedHashSet(snapshot.clientFeatures),
         )
         uniqueID = snapshot.uniqueId
         osInformation = snapshot.osInformation

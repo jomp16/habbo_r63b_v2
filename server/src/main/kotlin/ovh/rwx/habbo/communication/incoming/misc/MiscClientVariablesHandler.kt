@@ -45,10 +45,14 @@ class MiscClientVariablesHandler {
             if (HabboVersion.isClassicJs(current.releaseString)) {
                 // classic-js (marcado pelo decoder no 4000): a data vem daqui; o protocolo é o do AIR
                 HabboVersion.runCatching { parse(gordonUrl) }.getOrNull()?.let {
-                    habboSession.habboVersion = it.copy(platform = HabboPlatform.AIR, releaseString = current.releaseString)
+                    habboSession.habboVersion = it.copy(
+                        platform = HabboPlatform.AIR,
+                        releaseString = current.releaseString,
+                        clientFeatures = current.clientFeatures,
+                    )
                 }
             } else {
-                habboSession.habboVersion = HabboVersion.parse(gordonUrl)
+                habboSession.habboVersion = HabboVersion.parse(gordonUrl).copy(clientFeatures = current.clientFeatures)
             }
         }
     }

@@ -100,6 +100,11 @@ data class SessionSnapshot(
     val habboVersionBuild: Int,
     val habboVersionPlatform: String = "UNKNOWN",
     val habboVersionReleaseString: String = "",
+    /** ClientHello (4000); defaults: a JVM nova lê o payload da antiga. Enums pelo nome. */
+    val clientType: String = "",
+    val clientPlatform: String = "UNKNOWN",
+    val clientDeviceCategory: String = "UNKNOWN",
+    val clientFeatures: List<String> = emptyList(),
     val uniqueId: String,
     val osInformation: String,
     val isBot: Boolean,

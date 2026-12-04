@@ -38,7 +38,9 @@ import ovh.rwx.habbo.game.user.minimail.MinimailNotifier
 
 @Suppress("unused", "UNUSED_PARAMETER")
 class MessengerInitializeHandler {
-    @Handler(Incoming.MESSENGER_INIT)
+    // classic-js (web/Electron) manda 2x: o send da conexão ENFILEIRA antes do login e devolve false, a guarda
+    // do friendlist não liga e o USER_OBJECT dispara outro init (~230 ms depois); sem descarte, amigos em dobro
+    @Handler(Incoming.MESSENGER_INIT, dedupeMs = 2000)
     @HandlerR63A(IncomingR63A.MESSENGER_INIT)
     fun handle(habboSession: HabboSession, habboRequest: HabboRequest) {
         if (habboSession.habboMessenger.initialized) {

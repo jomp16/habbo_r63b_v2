@@ -39,8 +39,17 @@ data class HabboVersion(
     val buildDate: LocalDateTime,
     val majorVersion: Int,
     val platform: HabboPlatform = HabboPlatform.UNKNOWN,
-    val releaseString: String = ""
+    val releaseString: String = "",
+    /**
+     * Features que o cliente declarou no ClientHello (4000): só o classic-js (web/Electron) manda. Fica AQUI, e não só
+     * na sessão, porque decide bytes do fio: a versão é a chave do protótipo dos broadcasts de sala (WireKey) e o
+     * que as `@Response` enxergam (via [HabboResponse]).
+     */
+    val clientFeatures: Set<String> = emptySet(),
 ) : Comparable<HabboVersion> {
+
+    /** O cliente negociou features no hello: a geração classic-js, cujo protocolo traz campos reservados a mais. */
+    val negotiatesFeatures: Boolean get() = clientFeatures.isNotEmpty()
 
     val isAir: Boolean get() = platform.isAir
     val isFlash: Boolean get() = platform.isFlash
@@ -127,6 +136,16 @@ val HabboResponse.isAir: Boolean
 
 val HabboResponse.platform: HabboPlatform
     get() = habboVersion.platform
+
+/** O cliente declarou [feature] no ClientHello (4000) (classic-js). */
+fun HabboResponse.hasClientFeature(feature: ClientFeature): Boolean = feature.wireName in habboVersion.clientFeatures
+
+/**
+ * O cliente negociou features no hello (geração classic-js, web/Electron): o protocolo dele lê campos reservados
+ * a mais e os descarta (ex. um Int depois do status no ROOM_USERS_STATUSES). O servidor tem de mandá-los.
+ */
+val HabboResponse.negotiatesFeatures: Boolean
+    get() = habboVersion.negotiatesFeatures
 
 fun HabboResponse.isVersionAtLeast(year: Int, month: Int, day: Int): Boolean {
     // Se a data do cliente NÃO for antes da data alvo, significa que é igual ou maior

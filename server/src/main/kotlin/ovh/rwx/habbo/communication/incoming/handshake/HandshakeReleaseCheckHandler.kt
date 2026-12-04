@@ -22,6 +22,7 @@ package ovh.rwx.habbo.communication.incoming.handshake
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 import ovh.rwx.habbo.HabboServer
+import ovh.rwx.habbo.communication.ClientHello
 import ovh.rwx.habbo.communication.HabboRequest
 import ovh.rwx.habbo.communication.HabboVersion
 import ovh.rwx.habbo.communication.Handler
@@ -36,16 +37,27 @@ class HandshakeReleaseCheckHandler {
 
     @Handler(Incoming.RELEASE_CHECK, requiredAuth = false)
     fun handle(habboSession: HabboSession, habboRequest: HabboRequest) {
+        habboSession.clientHello = ClientHello.read(habboRequest)
+        habboSession.clientHello.let {
+            log.info("Client hello: type={}, platform={}, device={}, features=[{}]", it.clientType, it.platform, it.deviceCategory, it.features.joinToString())
+        }
+
         if (!HabboServer.habboHandler.releases.contains(habboSession.release)) {
             log.warn("Server doesn't have this release. Client: {}, available releases: {}. Disconnecting user...", habboSession.release, HabboServer.habboHandler.releases.sorted().joinToString())
 
             habboSession.channel.disconnect()
         }
 
-        // classic-js: o 4000 não traz data; a versão vem das misc client variables (flash.client.url)
-        if (HabboVersion.isClassicJs(habboSession.release)) return
+        val features = habboSession.clientHello.features
 
-        habboSession.habboVersion = HabboVersion.parse(habboSession.release)
+        // classic-js: o 4000 não traz data (a versão provisória vem do decoder e as misc client variables refinam);
+        // as features entram na versão, que decide o fio das respostas
+        if (HabboVersion.isClassicJs(habboSession.release)) {
+            habboSession.habboVersion = habboSession.habboVersion.copy(clientFeatures = features)
+            return
+        }
+
+        habboSession.habboVersion = HabboVersion.parse(habboSession.release).copy(clientFeatures = features)
         habboSession.releaseCheckReceived = true
     }
 

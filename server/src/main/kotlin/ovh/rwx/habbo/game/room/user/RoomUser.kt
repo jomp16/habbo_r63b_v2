@@ -24,6 +24,9 @@ import ovh.rwx.habbo.communication.HabboResponse
 import ovh.rwx.habbo.communication.isAir
 import ovh.rwx.habbo.communication.isVersionAtLeast
 import ovh.rwx.habbo.communication.isVersionBefore
+import ovh.rwx.habbo.communication.negotiatesFeatures
+import ovh.rwx.habbo.communication.hasClientFeature
+import ovh.rwx.habbo.communication.ClientFeature
 import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.RoomChatMessageBubbles
 import ovh.rwx.habbo.game.room.RoomChatType
@@ -109,6 +112,8 @@ class RoomUser(
      * - 2014-01-30: +isModerator (Boolean) — o AS3 chama de isModerator; escrever
      *   hasBuildersClub ali era valor trocado.
      * - 2026-05-18 (AIR): +badgesRank (Int).
+     * - classic-js (web/Electron, 2026-12, features no ClientHello): depois do isModerator, String reservada +
+     *   collectibles (String, nº, itens de 3 Int); depois do badgesRank, Int reservado.
      */
     override fun serializeHabboResponse(habboResponse: HabboResponse, vararg params: Any) {
         habboResponse.apply {
@@ -147,8 +152,23 @@ class RoomUser(
                 writeBoolean(habboSession.hasPermission("acc_mod_tools")) // isModerator
             }
 
+            // classic-js: String reservada (lida e descartada; sem feature associada) e, com a feature
+            // "avatar_collectibles", os colecionáveis do avatar: String + nº de itens + itens de 3 Int. O emulador
+            // ainda não tem colecionáveis: vai vazio.
+            if (negotiatesFeatures) {
+                writeUTF("")
+            }
+            if (hasClientFeature(ClientFeature.AVATAR_COLLECTIBLES)) {
+                writeUTF("") // collectibles: nome/estilo
+                writeInt(0) // collectibles: nº de itens
+            }
+
             if (isAir && isVersionAtLeast(2026, 5, 18)) {
                 writeInt(0) // badgesRank
+            }
+
+            if (negotiatesFeatures) {
+                writeInt(0) // reservado: lido e descartado pelo classic-js
             }
         }
     }
