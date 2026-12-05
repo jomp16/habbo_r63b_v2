@@ -281,12 +281,16 @@ class PetAI(private val pet: RoomPet) {
             goSleep()
             return
         }
-        if (mode == Mode.FREE && searchCooldown == 0) {
+        // com fome ou sede ele larga o "fica"/"segue" e vai comer/beber: com fome ele ignora todo comando (inclusive o
+        // "livre"), então só procurar comida em modo livre o deixava parado, sem comer, até passar de STARVING
+        if (searchCooldown == 0) {
             if (data.thirst >= THIRSTY && goToItem(InteractionType.PET_DRINK, Activity.DRINK)) {
+                mode = Mode.FREE
                 say(PetVocals.Category.THIRSTY)
                 return
             }
             if (data.hunger >= HUNGRY && goToItem(InteractionType.PET_FOOD, Activity.EAT)) {
+                mode = Mode.FREE
                 say(PetVocals.Category.HUNGRY)
                 return
             }
@@ -366,6 +370,12 @@ class PetAI(private val pet: RoomPet) {
         targetItemId = item.id
         targetActivity = then
         activity = Activity.GO_TO_ITEM
+        // já junto do mobi (ao lado ou EM CIMA dele): não há caminhada, então o interactor nunca avisaria a chegada e o
+        // mascote ficava parado ao lado da comida sem comer
+        if (type != InteractionType.PET_NEST && isNear(item)) {
+            onReachedItem(item)
+            return true
+        }
         // ninho: anda até ele e sobe ao chegar; o resto: para ao lado e o interactor avisa a chegada
         walk(item.position.x, item.position.y, item.takeIf { type != InteractionType.PET_NEST })
         return true
