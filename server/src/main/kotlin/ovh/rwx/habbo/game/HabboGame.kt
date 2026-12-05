@@ -28,6 +28,7 @@ import ovh.rwx.habbo.communication.HabboHandler
 import ovh.rwx.habbo.config.HabboConfig
 import ovh.rwx.habbo.game.achievement.AchievementManager
 import ovh.rwx.habbo.game.badge.BadgeManager
+import ovh.rwx.habbo.game.effect.EffectManager
 import ovh.rwx.habbo.game.camera.CameraManager
 import ovh.rwx.habbo.game.catalog.CatalogManager
 import ovh.rwx.habbo.game.chest.ChestManager
@@ -73,6 +74,7 @@ class HabboGame : AutoCloseable {
     val figureManager: FigureManager = FigureManager()
     val petManager: PetManager = PetManager()
     val badgeManager: BadgeManager = BadgeManager()
+    val effectManager: EffectManager = EffectManager()
     val habbiconManager: HabbiconManager = HabbiconManager()
     val chestManager: ChestManager = ChestManager()
     val snowWarManager: SnowWarManager = SnowWarManager()
@@ -97,6 +99,7 @@ class HabboGame : AutoCloseable {
         loadJobs += gameScope.launch { figureManager.load() }
         loadJobs += gameScope.launch { petManager.load() }
         loadJobs += gameScope.launch { badgeManager.load() }
+        loadJobs += gameScope.launch { effectManager.load() }
         loadJobs += gameScope.launch { habbiconManager.load() }
         loadJobs += gameScope.launch { snowWarManager.load() }
         loadJobs += gameScope.launch { campaignCalendarManager.load() }

@@ -210,6 +210,7 @@ object HabboServer : AutoCloseable {
         log.info("Loading Netty...")
         habboSessionManager = HabboSessionManager()
         HabboGame.instance?.sessionManager = habboSessionManager
+        HabboGame.instance?.effectManager?.startExpiry(applicationScope) { habboSessionManager.habboSessions.values }
         habboServerBootstrap = ServerBootstrap()
         habboWebSocketServerBootstrap = ServerBootstrap()
         fastFoodServerBootstrap = ServerBootstrap()
@@ -394,6 +395,7 @@ object HabboServer : AutoCloseable {
                 ovh.rwx.habbo.database.achievement.AchievementDao.achievementSequence,
                 ovh.rwx.habbo.database.badge.BadgeDao.badgeSequence,
                 ovh.rwx.habbo.database.camera.CameraDao.cameraSequence,
+                ovh.rwx.habbo.database.effect.EffectDao.effectSequence,
                 ovh.rwx.habbo.database.group.GroupDao.groupSequence,
                 ovh.rwx.habbo.database.group.GroupDao.groupMemberSequence,
                 ovh.rwx.habbo.database.messenger.MessengerDao.friendshipSequence,

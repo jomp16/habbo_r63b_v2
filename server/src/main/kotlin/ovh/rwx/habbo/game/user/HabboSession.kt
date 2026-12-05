@@ -57,6 +57,7 @@ import ovh.rwx.habbo.game.room.Room
 import ovh.rwx.habbo.game.room.tasks.UserDisconnectRoomTask
 import ovh.rwx.habbo.game.room.user.RoomUser
 import ovh.rwx.habbo.game.user.badge.HabboBadge
+import ovh.rwx.habbo.game.user.effect.HabboEffects
 import ovh.rwx.habbo.game.user.information.UserInformation
 import ovh.rwx.habbo.game.user.information.UserPreferences
 import ovh.rwx.habbo.game.user.information.UserStats
@@ -128,6 +129,11 @@ class HabboSession(val channel: Channel) : AutoCloseable {
         internal set
     lateinit var habboBadge: HabboBadge
         internal set
+    lateinit var habboEffects: HabboEffects
+        internal set
+
+    /** A sessão já passou do login (os efeitos só existem depois dele); o relógio de expiração percorre todas. */
+    val hasEffects: Boolean get() = ::habboEffects.isInitialized
     lateinit var habboMessenger: HabboMessenger
         internal set
 
@@ -420,9 +426,11 @@ class HabboSession(val channel: Channel) : AutoCloseable {
         habboMessenger = HabboMessenger(this@HabboSession)
         habboBadge = HabboBadge(this@HabboSession)
         habboInventory = HabboInventory(this@HabboSession)
+        habboEffects = HabboEffects(this@HabboSession)
 
         sessionScope.launch {
             launch { habboBadge.load() }
+            launch { habboEffects.load() }
             launch { habboMessenger.load() }
             // aquece as estatísticas do SnowWar (cacheadas) para o GAME_2_GET_ACCOUNT_GAME_STATUS não pagar a ida ao banco
             launch { HabboServer.habboGame.snowWarManager.getPlayerStats(userId) }
@@ -515,11 +523,13 @@ class HabboSession(val channel: Channel) : AutoCloseable {
         habboMessenger = HabboMessenger(this@HabboSession)
         habboBadge = HabboBadge(this@HabboSession)
         habboInventory = HabboInventory(this@HabboSession)
+        habboEffects = HabboEffects(this@HabboSession)
 
         if (awaitInventory) habboInventory.load()
 
         sessionScope.launch(Dispatchers.IO) {
             launch { habboBadge.load() }
+            launch { habboEffects.load() }
             launch { habboMessenger.load() }
             if (!awaitInventory) launch { habboInventory.load() }
         }

@@ -25,6 +25,7 @@ import ovh.rwx.habbo.database.db
 import ovh.rwx.habbo.database.writebehind.WriteBehindManager
 import ovh.rwx.habbo.database.writebehind.WriteKey
 import ovh.rwx.habbo.game.catalog.gift.GiftContentsStore
+import ovh.rwx.habbo.game.effect.AvatarEffectNames
 import ovh.rwx.habbo.game.item.*
 import ovh.rwx.habbo.game.item.room.RoomItem
 import ovh.rwx.habbo.game.item.user.NewItemSpec
@@ -679,9 +680,19 @@ data class FurnishingRowDto(
     val vendingIds: String
 ) {
     fun toDomain(furniXMLInfos: Map<String, FurniXMLInfo>): Furnishing {
-        val xml = furniXMLInfos[itemName] ?: error("Can't find the XML info for the furni!")
         val itemType = ItemType.fromString(type)
         val interaction = InteractionType.fromString(interactionType)
+        // Efeito de avatar não é mobi: não está na furnidata; o "sprite" é o id do efeito (`avatar_effect<N>`)
+        if (itemType == ItemType.EFFECT) {
+            val effectId = AvatarEffectNames.effectIdOf(itemName)
+                ?: error("Efeito '$itemName' fora do padrão avatar_effect<N>")
+            return Furnishing(
+                itemName, effectId, -1, itemType, listOf(0.0), canStack = false, canSit = false, canLay = false,
+                walkable = false, allowRecycle = false, allowTrade = false, allowMarketplaceSell = false,
+                canGift = false, allowInventoryStack = false, interactionType = interaction, vendingIds = emptyList()
+            )
+        }
+        val xml = furniXMLInfos[itemName] ?: error("Can't find the XML info for the furni!")
         return Furnishing(
             itemName,
             xml.spriteId,

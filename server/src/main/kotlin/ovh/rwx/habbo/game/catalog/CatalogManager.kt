@@ -26,6 +26,7 @@ import ovh.rwx.habbo.database.catalog.GiftWrappingTypeDao
 import ovh.rwx.habbo.game.catalog.gift.CatalogGiftService
 import ovh.rwx.habbo.game.catalog.gift.GiftWrappingType
 import ovh.rwx.habbo.game.item.Furnishing
+import ovh.rwx.habbo.game.item.ItemType
 import ovh.rwx.habbo.game.user.HabboSession
 import ovh.rwx.habbo.game.user.subscription.ClubType
 
@@ -76,6 +77,7 @@ class CatalogManager {
     val giftService: CatalogGiftService = CatalogGiftService(purchaseService)
     val clubService: CatalogClubService = CatalogClubService(this)
     val petService: CatalogPetService = CatalogPetService()
+    val effectService: CatalogEffectService = CatalogEffectService(purchaseService)
     val voucherService: CatalogVoucherService = CatalogVoucherService()
     val recyclerService: CatalogRecyclerService = CatalogRecyclerService()
 
@@ -144,8 +146,14 @@ class CatalogManager {
     // Fachada de Compras
     // ------------------------------------------------------------------
 
-    fun purchase(habboSession: HabboSession, catalogItem: CatalogItem, extraData: String, amount: Int) =
-        purchaseService.purchase(habboSession, catalogItem, extraData, amount)
+    fun purchase(habboSession: HabboSession, catalogItem: CatalogItem, extraData: String, amount: Int) {
+        // efeito de avatar não é mobi: tem inventário e ciclo de vida próprios
+        if (catalogItem.furnishing.type == ItemType.EFFECT) {
+            effectService.purchaseEffect(habboSession, catalogItem, amount)
+        } else {
+            purchaseService.purchase(habboSession, catalogItem, extraData, amount)
+        }
+    }
 
     fun purchaseHC(habboSession: HabboSession, itemId: Int) =
         clubService.purchaseHC(habboSession, itemId)

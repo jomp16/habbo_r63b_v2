@@ -190,6 +190,8 @@ class RoomUserManager(private val room: Room) {
         room.roomGamemap.addRoomEntity(user, pos.vector2)
         session.currentRoom = room
         session.roomUser = user
+        // o efeito em uso (escolhido no inventário) só existia em RAM: a entidade restaurada o traz
+        if (session.hasEffects) user.effect?.let { session.habboEffects.adoptSelected(it.effectId) }
         // as variáveis wired do usuário (que o join normal carregaria) vêm do snapshot da sala, no finishHandoffRestore
         state?.let { user.resumeHandoffWalk(it) }
         return user

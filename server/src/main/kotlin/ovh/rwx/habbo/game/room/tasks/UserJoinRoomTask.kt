@@ -50,6 +50,8 @@ class UserJoinRoomTask(private val roomUser: RoomUser) : IRoomTask {
         if (!roomUser.pendingJoin) return
 
         session.roomUser = roomUser
+        // o efeito em uso acompanha o usuário de sala em sala
+        session.habboEffects.applyTo(roomUser)
 
         // 1. Tratamento de teletransporte síncrono no grid
         if (session.teleporting) {

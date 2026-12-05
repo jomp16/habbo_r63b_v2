@@ -22,6 +22,7 @@ package ovh.rwx.habbo.communication.incoming
 enum class IncomingR63A {
     ACHIEVEMENT_LIST,
     AVATAR_EFFECT,
+    AVATAR_EFFECT_ACTIVATE,
     BADGE_POINTS_LIMIT,
     CATALOG_GIFT_WRAPPING,
     CATALOG_INDEX,

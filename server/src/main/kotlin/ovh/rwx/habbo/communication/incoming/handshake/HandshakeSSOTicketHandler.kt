@@ -68,7 +68,7 @@ class HandshakeSSOTicketHandler {
             Outgoing.AUTHENTICATION_OK,
             AuthenticationOkData(habboSession.userInformation)
         )
-        habboSession.sendHabboResponse(Outgoing.AVATAR_EFFECTS)
+        habboSession.habboEffects.requestList()
         habboSession.sendResponse(
             Outgoing.INVENTORY_UNSEEN_ITEMS,
             OutgoingR63A.INVENTORY_UNSEEN_ITEMS,
@@ -162,7 +162,7 @@ class HandshakeSSOTicketHandler {
                 ambassador = habboSession.userInformation.ambassador
             )
         )
-        habboSession.sendHabboResponse(OutgoingR63A.USER_AVATAR_EFFECTS)
+        habboSession.habboEffects.requestList()
         habboSession.sendHabboResponse(OutgoingR63A.NAVIGATOR_FAVORITES, habboSession.favoritesRooms.map { it.second })
         habboSession.sendHabboResponse(OutgoingR63A.AVAILABILITY_STATUS)
         habboSession.sendHabboResponse(OutgoingR63A.ENABLE_TRADING, true)

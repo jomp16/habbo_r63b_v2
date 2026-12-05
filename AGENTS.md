@@ -186,6 +186,24 @@ A new client variable that points at a production endpoint the client WRITES to 
   The client's "allow breeding" checkbox (`toggle_breeding_permission`) is monster-plant-only, not for nest pets.
   Room pet caps live in `PetLimits` (placing and birth).
 
+## Avatar effects (`game/effect/`, `game/user/effect/HabboEffects`, `docs/PLAN_AVATAR_EFFECTS.md`)
+
+- Product type `e` in the catalog is NOT a furni: the furnishing is `avatar_effect<N>` (`furnishings.type = 'e'`, N = effect
+  id = the "sprite"; no furnidata, `FurnishingRowDto.toDomain` special-cases it) with `furnishing_effects` (duration,
+  permanent; temporaries last 6 days, per the Habbox wiki: the official catalog carries no duration, and
+  which effects are permanent is inferred from the page `ny2015_permeffects`). Purchase goes through `CatalogEffectService`
+  (charge via `CurrencyService`, refund on failure), never `CatalogPurchaseService`.
+- `users_effects`: ONE row per purchased unit, `activated_at` NULL = inactive. The deadline is absolute (activation +
+  duration), so nothing lives only in RAM except the in-use effect, which the restored room entity carries over a handoff
+  (`HabboEffects.adoptSelected`). Permanent effects arrive already active, via the full `AVATAR_EFFECTS` list.
+- Client flow: `ACTIVATE` then `AVATAR_EFFECT` (select; `-1` = stop). The client marks the effect "in use" on
+  `AVATAR_EFFECT_ACTIVATED`, so activating does not apply it: select does (`RoomUserEffect(id, Int.MAX_VALUE)`).
+- Wire format changes by era (`UserAvatarEffects*Response`): `subType` from 2012-10, `isPermanent` boolean from
+  2014-12-10; before that a permanent effect goes out as a 10-year temporary one. `AvatarEffectSelectedMessageEvent` is
+  deliberately not implemented (the 2011-2013 client never registers it).
+- The V49 headers are all proven (Sulek cache + AS3 per release). In RELEASE63-201207040943 the old `AVATAR_EFFECT` header
+  was the ACTIVATE one: the SELECT composer is the only one built with `-1`.
+
 ## SnowStorm (Game2 / SnowWar)
 
 **Read `AGENTS_SNOWWAR.md` before touching any SnowWar code** (lifecycle, AS3-parity invariants, collisions, checksum
