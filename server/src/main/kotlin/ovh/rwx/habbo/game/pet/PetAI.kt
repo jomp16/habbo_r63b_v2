@@ -697,13 +697,13 @@ class PetAI(private val pet: RoomPet) {
      */
     private fun pose(posture: String, ticks: Int) {
         becomeIdle()
-        if (pet.walking) pet.stopWalking()
+        if (pet.walking) pet.stopWalkingAtStep()
         startTimed(Activity.POSE, posture, ticks)
     }
 
     private fun stopAndStand() {
         becomeIdle()
-        if (pet.walking) pet.stopWalking()
+        if (pet.walking) pet.stopWalkingAtStep()
         pet.setPosture(null)
     }
 

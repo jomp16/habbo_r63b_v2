@@ -488,6 +488,16 @@ abstract class RoomEntity(
         return true
     }
 
+    /**
+     * Para ONDE o cliente já está indo. O passo planejado ([handleTileTransition]) já foi anunciado com `mv`, mas só
+     * entra na posição no tick seguinte: [stopWalking] descarta esse passo, o servidor fica no ladrilho antigo e o
+     * cliente, que já andava para o novo, volta para trás. Aqui o passo é confirmado antes de parar.
+     */
+    fun stopWalkingAtStep() {
+        commitPendingMovementStep()
+        stopWalking()
+    }
+
     fun stopWalking() {
         path.clear()
         blockedTicks = 0 // Resetamos na parada
