@@ -153,7 +153,12 @@ class CatalogPageResponse {
                 ?: return CatalogPagePresentation(
                     layoutCode = page.pageLayout,
                     images = images,
-                    texts = listOf(page.pageText1, page.pageTextDetails, page.pageTextTeaser)
+                    texts = if (page.pageLayout == "single_bundle") {
+                        // ctlg_text_1 (4º texto) nasce com "${lorem.html}" nesse layout: ver resolveModernPresentation
+                        listOf(page.pageText1, page.pageTextDetails, page.pageTextTeaser, page.pageText2)
+                    } else {
+                        listOf(page.pageText1, page.pageTextDetails, page.pageTextTeaser)
+                    }
                 )
 
             return CatalogPagePresentation(
@@ -212,6 +217,10 @@ class CatalogPageResponse {
 
                 "trophies", "roomads" ->
                     listOf(page.pageText1, page.pageTextDetails)
+
+                // o layout tem um 4º campo (ctlg_text_1) que nasce com "${lorem.html}": o oficial manda 4 textos, o último vazio
+                "single_bundle" ->
+                    listOf(page.pageText1, page.pageTextDetails, page.pageTextTeaser, page.pageText2)
 
                 else ->
                     listOf(page.pageText1, page.pageTextDetails, page.pageTextTeaser)
