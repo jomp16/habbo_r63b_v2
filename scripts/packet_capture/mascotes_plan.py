@@ -10,7 +10,11 @@ Uso: mascotes_plan.py catalog.json -o mascotes_plan.json [--furnidata furnidata.
 """
 import argparse
 import json
+import os
 import sys
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from page_fields import layout_fields  # noqa: E402
 
 DEFAULT_FURNIDATA = "/home/jomp16/Downloads/Habbo/swf.habbo.rwx.ovh/gamedata/furnidata.json"
 
@@ -84,11 +88,8 @@ def main():
         entry = {"code_name": code, "parent_code_name": parent_code, "order": order, "name": n["caption"],
                  "icon_image": n["icon"], "visible": n["visible"], "prod_id": PROD_MAP.get(code)}
         if page is not None:
-            img = page["images"] + ["", "", ""]
-            txt = page["texts"] + ["", "", ""]
             entry.update({
-                "page_layout": page["layout"], "page_headline": img[0], "page_teaser": img[1], "page_special": img[2],
-                "page_text1": txt[0], "page_text_details": txt[1], "page_text_teaser": txt[2],
+                "page_layout": page["layout"], **layout_fields(page),  # posição depende do layout (page_fields.py)
                 "offers": [offer_entry(o, code) for o in page["offers"]],
             })
             ops.append(entry)

@@ -16,6 +16,9 @@ import subprocess
 import sys
 from collections import Counter, defaultdict
 
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from page_fields import layout_fields  # noqa: E402
+
 # páginas oficiais que aqui já existem com outro code_name e outro modelo (um item por cor): substituir o conteúdo
 # (prod: 248 bc_blocks_b = Bloco-a-Bloco, 249 bc_alphabet = Blocos Alfabeto)
 REPLACE_PAGES = {"bc_blocks_recolorable": 248, "bc_alphabet_recolorable": 249}
@@ -98,13 +101,7 @@ def main():
                 plan["pages_to_create"].append({
                     "code_name": code, "parent_code_name": parent_code, "order_num": order,
                     "name": node["caption"], "icon_image": node["icon"], "visible": node["visible"],
-                    "page_layout": page["layout"],
-                    "page_headline": (page["images"] + ["", "", ""])[0],
-                    "page_teaser": (page["images"] + ["", "", ""])[1],
-                    "page_special": (page["images"] + ["", "", ""])[2],
-                    "page_text1": (page["texts"] + ["", "", ""])[0],
-                    "page_text_details": (page["texts"] + ["", "", ""])[1],
-                    "page_text_teaser": (page["texts"] + ["", "", ""])[2],
+                    "page_layout": page["layout"], **layout_fields(page),  # posição depende do layout (page_fields.py)
                     "official_offers": len(page["offers"]),
                 })
             have = set(prod_items.get(ids[0], [])) if ids else set()
