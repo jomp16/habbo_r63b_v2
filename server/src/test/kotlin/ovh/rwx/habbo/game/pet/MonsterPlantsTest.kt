@@ -118,6 +118,18 @@ class MonsterPlantsTest {
     }
 
     @Test
+    fun `tratada no fim do crescimento a barra desce e o tratar volta`() {
+        val p = plant()
+        // tratada a 6 h de crescer: o prazo da morte já é o da adulta (72 h), mas a barra segue o da semente
+        val treatedAt = t0 + GROW_SECONDS - 6 * hour
+        MonsterPlants.treat(p, treatedAt)
+        assertEquals(SEED_WELLBEING_SECONDS.toInt(), MonsterPlants.remainingWellBeingSeconds(p, treatedAt))
+        assertEquals((SEED_WELLBEING_SECONDS - hour).toInt(), MonsterPlants.remainingWellBeingSeconds(p, treatedAt + hour))
+        assertTrue(MonsterPlants.canTreat(p, treatedAt + hour))
+        assertFalse("não morre ao fim das 36 h da semente", MonsterPlants.shouldDie(p, treatedAt + SEED_WELLBEING_SECONDS))
+    }
+
+    @Test
     fun `tratar so com o bem estar abaixo do cheio`() {
         val p = plant()
         assertFalse("recém plantada está cheia", MonsterPlants.canTreat(p, t0))

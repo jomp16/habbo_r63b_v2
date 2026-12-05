@@ -205,7 +205,10 @@ object MonsterPlants {
      */
     fun remainingWellBeingSeconds(plant: MonsterPlantExtraData, now: Long): Int {
         if (plant.isDead) return 0
-        return (deathTime(plant) - now).coerceIn(0, maxWellBeingSeconds(plant, now).toLong()).toInt()
+        // crescendo, a barra segue o prazo da semente (36 h do último trato): o prazo da adulta (72 h), que já vale
+        // para a morte se ela chega a crescer, deixaria o visor preso em 36/36 e o "Tratar" desativado
+        val deadline = if (isGrown(plant, now)) deathTime(plant) else minOf(deathTime(plant), plant.lastTreatedAt + SEED_WELLBEING_SECONDS)
+        return (deadline - now).coerceIn(0, maxWellBeingSeconds(plant, now).toLong()).toInt()
     }
 
     /** Quando o bem-estar zera (epoch s) se ninguém tratar. */
