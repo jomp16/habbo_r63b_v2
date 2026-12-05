@@ -11,7 +11,7 @@
 # Uso:
 #   ./scripts/dev_stack.sh setup    # Prepara DB, build do proxy/CMS e gera config.local.json
 #   ./scripts/dev_stack.sh start    # Sobe proxy e CMS em background
-#   ./scripts/dev_stack.sh stop     # Para proxy e CMS (mantém MariaDB; use dev_db.sh down p/ parar)
+#   ./scripts/dev_stack.sh stop     # Para proxy e CMS (mantém MariaDB; use dev_db.sh stop p/ parar)
 #   ./scripts/dev_stack.sh status   # Mostra o status dos processos
 #   ./scripts/dev_stack.sh logs [proxy|cms]  # Acompanha logs
 #
@@ -220,7 +220,7 @@ do_start() {
 do_stop() {
   stop_proc "habbo-cms" "$STATE_DIR/cms.pid"
   stop_proc "dev_swf_proxy" "$STATE_DIR/proxy.pid"
-  echo "--> Proxy e CMS parados. (MariaDB continua rodando; use ./scripts/dev_db.sh down se quiser parar.)"
+  echo "--> Proxy e CMS parados. (MariaDB continua rodando; use ./scripts/dev_db.sh stop se quiser parar.)"
 }
 
 do_status() {

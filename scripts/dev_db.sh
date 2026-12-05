@@ -7,8 +7,8 @@
 #   ./scripts/dev_db.sh sync --baseline  # Baixa apenas estrutura + tabelas estáticas (catálogo/mobis/headers)
 #   ./scripts/dev_db.sh reset            # Recria o banco local a partir do último dump baixado (sem refazer download)
 #   ./scripts/dev_db.sh up               # Inicia o container Docker local
-#   ./scripts/dev_db.sh down             # Para e REMOVE o container: apaga o banco local (sem volume);
-#                                        # para só parar: docker stop habbo-dev-mariadb
+#   ./scripts/dev_db.sh stop             # Só para o container (o banco local é mantido)
+#   (o antigo 'down' foi desativado: removia o container e apagava o banco dev local)
 #   (depois de sync/reset: ./scripts/dev_smoke_users.sh recria os usuários do smoke test)
 #   ./scripts/dev_db.sh status           # Mostra status do container e contagem de itens
 #   ./scripts/dev_db.sh cli              # Abre o client interativo mariadb no banco local
@@ -187,9 +187,13 @@ case "${1:-}" in
     ensure_docker_running
     echo "MariaDB local rodando em 127.0.0.1:$LOCAL_PORT (banco: $LOCAL_DB, user: $LOCAL_USER, pass: $LOCAL_PASS)"
     ;;
+  stop)
+    docker stop "$CONTAINER_NAME" >/dev/null 2>&1 && echo "✓ Container parado (o banco local foi mantido; 'up' religa)." || echo "Container não estava rodando."
+    ;;
   down)
-    echo "--> Parando e removendo container $CONTAINER_NAME..."
-    docker rm -f "$CONTAINER_NAME" >/dev/null 2>&1 && echo "✓ Container removido." || echo "Container não existia."
+    echo "✗ 'down' foi desativado: remover o container apaga o banco dev local (não tem volume)." >&2
+    echo "  Para só parar, mantendo os dados: $0 stop" >&2
+    exit 1
     ;;
   status)
     if docker ps --format '{{.Names}}' | grep -q "^${CONTAINER_NAME}$"; then
@@ -213,13 +217,13 @@ case "${1:-}" in
     ;;
   *)
     cat <<EOF
-Uso: $0 {sync|reset|up|down|status|cli}
+Uso: $0 {sync|reset|up|stop|status|cli}
 
 Comandos:
   sync [--baseline]  Baixa dump de prod (Kurisu) e restaura no Docker local (--baseline = sem jogadores)
   reset              Recria o banco local a partir do último dump baixado (sem refazer download de prod)
   up                 Garante que o container MariaDB local está rodando em 127.0.0.1:$LOCAL_PORT
-  down               Para e remove o container MariaDB local
+  stop               Para o container MariaDB local, mantendo os dados ('down' foi desativado)
   status             Mostra o status do container e contagem de registros
   cli                Abre o client SQL interativo no banco local
 EOF

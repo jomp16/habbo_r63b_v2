@@ -177,6 +177,16 @@ A new client variable that points at a production endpoint the client WRITES to 
 - Only send postures/gestures the pet asset has (`dog.swf`: postures `std sit lay beg ded jmp pla spk eat snf scr rdy
   bnd`, gestures `gst` `sml sad agr puz joy crz eyb mis srp tng wav`; no `slp`/`drk`). Horse assets differ.
 - `PetInfo` is one date-branched `@Response` (figure string until 2011-08-17, stable since 2012-04-18).
+- **Horse jumping** (`HorseJumping`, `HorseObstacleItemInteractor`, `RoomPet.followRider`): obstacles (`obstacle_*`, 2×3) are
+  jumped ALONG their long axis (the direction the furni points: 3 tiles of lane, rot 0/4 = y, 2/6 = x), from either tip,
+  straight or diagonal; walking into the side is not a jump. The clean/knocked roll (`cleanChance`, by level and energy)
+  happens when the rider's step ENTERS the lane (`RoomPet.jumpRoll`) because the same packet already carries
+  `jumpingPower` (`RoomEntity.jumpingPower`, written by `RoomUserStatusesResponse` from 2026-04-08: the AIR client
+  draws a parabola during the `mv`, peak = power/100 × step/4): clean = 240 + 8/level (max 400), knocked = 140; both
+  horse and rider get it, reset on dismount. `jmp` rides on the horse for every lane tile. The obstacle's size comes from
+  the camera `SwfInfo`: **without `camera_data/assets_renderer_v2/asset_mapping.json` (or `cache/asset_mapping.idx`) every
+  furni is 1×1 and nothing jumps**; when running the dist from another folder, symlink `camera_data` and `cache` into it.
+  Verified with `hcd` on AIR WIN63-202611041140 and PRODUCTION-201611291003 (`snap-on` shots on `jmp`).
 - **Breeding nests** (`pet_breeding_*`, `BreedingNestItemInteractor`, `docs/PLAN_PET_BREEDING.md`): command 46 walks the
   pet onto its species' nest; with both parents in it the NEST OWNER gets `PET_BREEDING_CONFIRM_REQUEST`. The baby is
   born IN THE ROOM on the nest tile (the client looks it up there for `PET_BREEDING_NEST_SUCCESS`), `origin = 'breeding'`.

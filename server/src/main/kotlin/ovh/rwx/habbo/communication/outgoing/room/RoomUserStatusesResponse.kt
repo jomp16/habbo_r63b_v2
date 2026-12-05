@@ -43,9 +43,11 @@ class RoomUserStatusesResponse {
                 writeUTF(it.currentVector3.z.toString())
                 writeInt(it.headRotation)
                 writeInt(it.bodyRotation)
-                // todo: check when new version added this new integer on WIN63-202604081729-823620372 - jumpingPower
+                // jumpingPower (WIN63-202604081729-823620372+): o client só o aplica ao passo (`mv`) do mesmo pacote e o usa
+                // como força da curva do movimento (RoomObjectMoveUpdateMessage.curveStrength): a entidade sobe em
+                // parábola, pico = força/100 × (tamanho do passo)/4. O pulo do cavalo o liga (HorseJumping).
                 if (isVersionAtLeast(2026, 4, 8)) {
-                    writeInt(0)
+                    writeInt(if (it.statusMap.containsKey("mv")) it.jumpingPower else 0)
                 }
                 val stringBuilder = StringBuilder("/")
 

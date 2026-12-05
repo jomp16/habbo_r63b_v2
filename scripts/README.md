@@ -42,7 +42,7 @@ Gerencia o container Docker `habbo-dev-mariadb` (`mariadb:13.0`) em `127.0.0.1:3
 ./scripts/dev_db.sh sync --baseline  # Apenas estrutura + tabelas estáticas (catálogo/mobis/headers)
 ./scripts/dev_db.sh reset            # Recria a partir do último dump em build/dev-db/
 ./scripts/dev_db.sh up               # Inicia o container local
-./scripts/dev_db.sh down             # Para e REMOVE o container: o banco local é apagado (não tem volume)
+./scripts/dev_db.sh stop             # Só para o container, mantém o banco ('down' foi desativado: apagava o banco)
 ./scripts/dev_db.sh status           # Status e contagens
 ./scripts/dev_db.sh cli              # Abre o client mariadb no banco local
 ```

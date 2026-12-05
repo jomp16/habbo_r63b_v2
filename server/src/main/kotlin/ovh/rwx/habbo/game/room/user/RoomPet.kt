@@ -82,18 +82,33 @@ class RoomPet(
      */
     private var riderStep: Vector2? = null
 
+    /** Resultado do pulo em curso, sorteado quando o passo entrou na pista; vale até o cavalo sair do obstáculo. */
+    private var jumpRoll: HorseJumping.Roll? = null
+
+    /** O resultado do pulo em curso, uma vez só (quando o cavaleiro chega ao obstáculo): a pontuação não repete a cada ladrilho. */
+    fun claimJump(): HorseJumping.Roll? = jumpRoll?.takeIf { !it.scored }?.also { it.scored = true }
+
     /**
-     * O cavaleiro decidiu o próximo passo: o cavalo anuncia o mesmo `mv`. Cruzando um obstáculo ([HorseJumping]) ele
-     * pula: `jmp` do passo que entra até o que sai (o client desenha a última postura da lista, e o `mv` vai primeiro).
+     * O cavaleiro decidiu o próximo passo: o cavalo anuncia o mesmo `mv`. Andando pela pista de um obstáculo
+     * ([HorseJumping]) ele pula: `jmp` e arco (`jumpingPower`, no cavalo e no cavaleiro, que sobem juntos) do passo que
+     * entra até o último dentro (o client desenha a última postura da lista, e o `mv` vai primeiro). O resultado
+     * (limpo ou derrubou, que muda a altura do arco) é sorteado na entrada.
      */
     fun followRider(step: Vector2, rotation: Int) {
         val z = room.roomGamemap.getAbsoluteHeight(step)
         val obstacle = HorseJumping.obstacleAt(room, step)
-        val jumping = obstacle != null && (statusMap.containsKey(JUMP_POSTURE) ||
-            HorseJumping.crossing(obstacle.affectedTiles, currentVector3.vector2, step) != null)
+        val entering = obstacle != null && HorseJumping.crossing(obstacle.affectedTiles, currentVector3.vector2, step) != null
+        val inside = obstacle != null && currentVector3.vector2 in obstacle.affectedTiles
+        // dentro do obstáculo só segue pulando quem entrou pela pista (quem entrou de lado anda, sem arco)
+        val jumping = entering || (inside && jumpRoll != null)
+        if (entering) jumpRoll = HorseJumping.roll(petData)
+        val power = if (jumping) jumpRoll?.power ?: 0 else 0
+        if (!jumping) jumpRoll = null
         riderStep = step
         setPosture(if (jumping) JUMP_POSTURE else null)
         addStatus("mv", "${step.x},${step.y},$z")
+        jumpingPower = power
+        rider?.jumpingPower = power
         bodyRotation = rotation
         headRotation = rotation
         updateNeeded = true

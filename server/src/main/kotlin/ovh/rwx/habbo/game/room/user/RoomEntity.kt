@@ -52,6 +52,15 @@ abstract class RoomEntity(
     private val slowTickLog = org.slf4j.LoggerFactory.getLogger("ovh.rwx.habbo.room.slowtick")
 
     var updateNeeded: Boolean = false
+
+    /**
+     * Força do arco do passo em andamento (clientes 2026-04+: `jumpingPower` no `ROOM_USERS_STATUSES`; o client sobe a
+     * entidade em parábola durante o `mv`, pico ≈ força/100 × passo/4 de altura). 0 = anda reto. Só vale para o passo
+     * que vai no mesmo pacote: quem a liga (o pulo do cavalo, [ovh.rwx.habbo.game.pet.HorseJumping]) a zera no passo
+     * seguinte e ao desmontar.
+     */
+    @Volatile
+    var jumpingPower: Int = 0
     val statusMap: MutableMap<String, Pair<LocalDateTime?, String>> = ConcurrentHashMap()
     var pendingJoin: Boolean = true
     var suppressBroadcast: Boolean = false

@@ -47,8 +47,8 @@ import ovh.rwx.habbo.util.Vector3
 import kotlin.random.Random
 
 /**
- * Pulo de cavalo ([HorseJumping]): obstáculo 2×3 em (4, 3) com rotação 0 = ladrilhos x 4..5, y 3..5; a barra corre em
- * y, então cruzar é andar em x.
+ * Pulo de cavalo ([HorseJumping]): obstáculo 2×3 em (4, 3) com rotação 0 = ladrilhos x 4..5, y 3..5; a pista (o eixo
+ * comprido, no sentido em que o mobi aponta) corre em y, então o pulo é andar em y; andar em x (de lado) não pula.
  */
 class HorseJumpingTest : WiredHarness() {
     private val obstacleTiles = (4..5).flatMap { x -> (3..5).map { y -> Vector2(x, y) } }
@@ -88,10 +88,11 @@ class HorseJumpingTest : WiredHarness() {
         return item(500, "obstacle_oxer", 4, 3)
     }
 
-    private fun mounted(x: Int, y: Int): Pair<RoomUser, RoomPet> {
+    /** [horseFirst]: o cavalo vem antes do cavaleiro na ordem de processamento da sala (os virtualIDs são sorteados). */
+    private fun mounted(x: Int, y: Int, horseFirst: Boolean = false): Pair<RoomUser, RoomPet> {
         val user = roomUser(1, x, y + 1)
         room.roomGamemap.addRoomEntity(user, user.currentVector3.vector2)
-        room.userManager.entities[1] = user
+        room.userManager.entities[if (horseFirst) 3 else 1] = user
         val data = PetData(
             id = 11700, userId = 1, roomId = 1, name = "Egua Pocoto", race = 6, type = PetAssets.HORSE,
             color = "FFFFFF", happiness = 100, experience = 0, energy = 100, hunger = 0, thirst = 0, respect = 0,
@@ -127,17 +128,31 @@ class HorseJumpingTest : WiredHarness() {
     }
 
     @Test
-    fun `cruzar a barra pula e pousa do outro lado`() {
-        assertEquals(Vector2(6, 4), HorseJumping.crossing(obstacleTiles, Vector2(3, 4), Vector2(4, 4)))
-        assertEquals(Vector2(3, 4), HorseJumping.crossing(obstacleTiles, Vector2(6, 4), Vector2(5, 4)))
-        assertEquals("na diagonal também cruza", Vector2(6, 5), HorseJumping.crossing(obstacleTiles, Vector2(3, 4), Vector2(4, 5)))
+    fun `andar pela pista do mobi pula e pousa depois da ponta oposta`() {
+        assertEquals(Vector2(4, 6), HorseJumping.crossing(obstacleTiles, Vector2(4, 2), Vector2(4, 3)))
+        assertEquals(Vector2(5, 2), HorseJumping.crossing(obstacleTiles, Vector2(5, 6), Vector2(5, 5)))
+        assertEquals("na diagonal pela ponta também pula", Vector2(4, 6), HorseJumping.crossing(obstacleTiles, Vector2(3, 2), Vector2(4, 3)))
+        assertEquals("na diagonal pela ponta, do outro lado", Vector2(5, 2), HorseJumping.crossing(obstacleTiles, Vector2(6, 6), Vector2(5, 5)))
     }
 
     @Test
-    fun `entrar pela ponta ou andar dentro nao e pulo`() {
-        assertNull(HorseJumping.crossing(obstacleTiles, Vector2(4, 2), Vector2(4, 3)))
-        assertNull(HorseJumping.crossing(obstacleTiles, Vector2(4, 4), Vector2(5, 4)))
-        assertNull(HorseJumping.crossing(obstacleTiles, Vector2(3, 4), Vector2(3, 5)))
+    fun `entrar de lado ou andar dentro nao e pulo`() {
+        assertNull("de lado", HorseJumping.crossing(obstacleTiles, Vector2(3, 4), Vector2(4, 4)))
+        assertNull("de lado, do outro", HorseJumping.crossing(obstacleTiles, Vector2(6, 4), Vector2(5, 4)))
+        assertNull("diagonal pelo meio da lateral", HorseJumping.crossing(obstacleTiles, Vector2(3, 3), Vector2(4, 4)))
+        assertNull("já estava dentro", HorseJumping.crossing(obstacleTiles, Vector2(4, 4), Vector2(4, 5)))
+        assertNull("não entrou", HorseJumping.crossing(obstacleTiles, Vector2(3, 2), Vector2(3, 3)))
+        assertNull("mobi quadrado não tem pista", HorseJumping.crossing(listOf(Vector2(1, 1), Vector2(1, 2), Vector2(2, 1), Vector2(2, 2)), Vector2(0, 1), Vector2(1, 1)))
+    }
+
+    @Test
+    fun `forca do pulo cresce com o nivel e raspar a barra e baixo`() {
+        assertEquals(240, HorseJumping.jumpingPower(1, clean = true))
+        assertEquals(256, HorseJumping.jumpingPower(3, clean = true))
+        assertEquals(392, HorseJumping.jumpingPower(20, clean = true))
+        assertEquals(400, HorseJumping.jumpingPower(21, clean = true))
+        assertEquals(400, HorseJumping.jumpingPower(35, clean = true))
+        assertEquals(140, HorseJumping.jumpingPower(20, clean = false))
     }
 
     @Test
@@ -151,17 +166,19 @@ class HorseJumpingTest : WiredHarness() {
     }
 
     @Test
-    fun `cavalo montado atravessando pula e o mobi anima`() {
+    fun `cavalo montado andando pela pista pula e o mobi anima`() {
         val obstacle = obstacle()
         initGamemap()
-        val (user, pet) = mounted(2, 4)
+        val (user, pet) = mounted(4, 0)
         majorTick()
 
-        val jumping = ride(user, pet, 8, 4)
+        val jumping = ride(user, pet, 4, 7)
 
-        assertEquals(Vector2(8, 4), user.currentVector3.vector2)
-        assertEquals("jmp só nos dois ladrilhos do obstáculo", listOf(Vector2(4, 4), Vector2(5, 4)), jumping)
+        assertEquals(Vector2(4, 7), user.currentVector3.vector2)
+        assertEquals("jmp nos três ladrilhos da pista", listOf(Vector2(4, 3), Vector2(4, 4), Vector2(4, 5)), jumping)
         assertFalse("pousou: sem jmp", pet.statusMap.containsKey("jmp"))
+        assertEquals("pousou: sem arco", 0, pet.jumpingPower)
+        assertEquals(0, user.jumpingPower)
         val shown = obstacleStates.filter { it != HorseJumping.IDLE_STATE }.distinct()
         assertEquals("o mobi mostrou um resultado", 1, shown.size)
         assertTrue(shown.single().toInt() in 1..HorseJumping.CLEAN_STATE)
@@ -175,7 +192,7 @@ class HorseJumpingTest : WiredHarness() {
     fun `parar em cima do obstaculo segue ate o pouso`() {
         obstacle()
         initGamemap()
-        val (user, pet) = mounted(2, 4)
+        val (user, pet) = mounted(4, 0)
         majorTick()
 
         ride(user, pet, 4, 4)
@@ -183,20 +200,59 @@ class HorseJumpingTest : WiredHarness() {
         var guard = 0
         do majorTick() while (user.walking && guard++ < 10)
 
-        assertEquals("não fica em cima: pousa depois da barra", Vector2(6, 4), user.currentVector3.vector2)
-        assertEquals(Vector2(6, 4), pet.currentVector3.vector2)
+        assertEquals("não fica em cima: pousa depois da barra", Vector2(4, 6), user.currentVector3.vector2)
+        assertEquals(Vector2(4, 6), pet.currentVector3.vector2)
         assertFalse(pet.statusMap.containsKey("jmp"))
     }
 
     @Test
-    fun `andar sem cavalo ou pela ponta nao pula`() {
-        val obstacle = obstacle()
+    fun `cavalo processado antes do cavaleiro tambem pula`() {
+        obstacle()
         initGamemap()
-        val (user, pet) = mounted(4, 0)
+        val (user, pet) = mounted(4, 0, horseFirst = true)
         majorTick()
 
-        ride(user, pet, 4, 7)
+        val jumping = ride(user, pet, 4, 7)
 
+        assertEquals(listOf(Vector2(4, 3), Vector2(4, 4), Vector2(4, 5)), jumping)
+    }
+
+    @Test
+    fun `o passo que pula leva o jumpingPower do nivel no cavalo e no cavaleiro`() {
+        obstacle()
+        initGamemap()
+        val (user, pet) = mounted(4, 0)
+        pet.petData.level.let { assertTrue("o cavalo de teste está no nível 1", it >= 1) }
+        majorTick()
+
+        user.moveTo(4, 7)
+        room.tick()
+        val seen = mutableListOf<Triple<Vector2, Int, Int>>()
+        var guard = 0
+        while (user.walking && guard++ < 30) {
+            majorTick()
+            val mv = pet.statusMap["mv"]?.second?.split(",") ?: continue
+            seen += Triple(Vector2(mv[0].toInt(), mv[1].toInt()), pet.jumpingPower, user.jumpingPower)
+        }
+
+        val inLane = seen.filter { it.first.x in 4..5 && it.first.y in 3..5 }
+        assertEquals("três passos sobre a pista", 3, inLane.size)
+        assertTrue("todos com arco, igual no cavalo e no cavaleiro", inLane.all { it.second > 0 && it.second == it.third })
+        assertEquals("a força é a de um pulo do nível do cavalo (limpo) ou a de raspar a barra", 1, inLane.map { it.second }.distinct().size)
+        assertTrue(inLane.first().second in setOf(HorseJumping.jumpingPower(pet.petData.level, true), HorseJumping.jumpingPower(pet.petData.level, false)))
+        assertTrue("fora da pista anda reto", seen.filter { it !in inLane }.all { it.second == 0 && it.third == 0 })
+    }
+
+    @Test
+    fun `andar de lado pelo obstaculo ou sem cavalo nao pula`() {
+        val obstacle = obstacle()
+        initGamemap()
+        val (user, pet) = mounted(2, 4)
+        majorTick()
+
+        val jumping = ride(user, pet, 8, 4)
+
+        assertTrue("de lado não pula", jumping.isEmpty())
         assertEquals(HorseJumping.IDLE_STATE, obstacle.extraData)
         verify(exactly = 0) { PetAchievements.onHorseJump(any(), any(), any()) }
     }
@@ -206,10 +262,10 @@ class HorseJumpingTest : WiredHarness() {
         val obstacle = obstacle()
         initGamemap()
         val (user, _) = mounted(3, 3)
-        // o cavaleiro acabou de entrar em (4, 4) vindo de (3, 4)
+        // o cavaleiro acabou de entrar em (4, 3) vindo de (4, 2)
         fun jump(random: Random) {
-            user.currentVector3 = Vector3(4, 4, 1.0)
-            HorseJumping.onRiderEntered(room, user, obstacle, Vector2(3, 4), random)
+            user.currentVector3 = Vector3(4, 3, 1.0)
+            HorseJumping.onRiderEntered(room, user, obstacle, Vector2(4, 2), random)
         }
 
         jump(alwaysClean)
@@ -237,10 +293,10 @@ class HorseJumpingTest : WiredHarness() {
         every { HabboGame.instance!!.cameraManager.getSwfInfo("waterbowl_basic") } returns
             SwfInfo(checksum = "t", directions = listOf(2), states = (0..5).toList(), dimensions = Dimensions(1.0, 1.0, 1.0))
         furnishing("waterbowl_basic", InteractionType.PET_DRINK)
-        val bowl = item(10, "waterbowl_basic", 8, 4).apply { extraData = "5" }
+        val bowl = item(10, "waterbowl_basic", 4, 8).apply { extraData = "5" }
         initGamemap()
         room.roomData.muteAllPets = true
-        val (user, pet) = mounted(2, 4)
+        val (user, pet) = mounted(4, 0)
         pet.petData.thirst = 80
 
         var guard = 0
@@ -249,7 +305,7 @@ class HorseJumpingTest : WiredHarness() {
         assertEquals("bebeu", 30, pet.petData.thirst)
         assertEquals("um gole baixa um nível, não enche", "4", bowl.extraData)
         assertEquals("o cavaleiro foi junto", user.currentVector3.vector2, pet.currentVector3.vector2)
-        assertEquals("parou ao lado do pote", Vector2(7, 4), user.currentVector3.vector2)
+        assertEquals("parou ao lado do pote", Vector2(4, 7), user.currentVector3.vector2)
         verify(atLeast = 1) { PetAchievements.onHorseJump(user.habboSession, 1, any()) }
     }
 
